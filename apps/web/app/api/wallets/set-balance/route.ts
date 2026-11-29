@@ -1,27 +1,36 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
 import { NextResponse } from 'next/server';
-import { invalidateWalletsCache } from '@saldacargo/domain-service';
-
-const WALLET_IDS: Record<string, string> = {
-  bank: '10000000-0000-0000-0000-000000000001',
-  cash: '10000000-0000-0000-0000-000000000002',
-  fuel_card: '10000000-0000-0000-0000-000000000004',
-  garage: '10000000-0000-0000-0000-000000000005',
-};
-const CASH_COLLECT_CAT = '72f677d4-84af-4d0d-a845-a1b63c7ae607';
+import { invalidateWalletsCache, resolveOrganizationFinanceIds } from '@saldacargo/domain-service';
+import { DEFAULT_ORGANIZATION_ID, logger } from '@saldacargo/shared';
+import { createWebApiHandler } from '@/lib/api';
+import { invalidateDailyBalanceCache } from '@/app/api/finance/daily-balance/route';
 
 const sum = (rows: any[]) =>
   (rows ?? []).reduce((s: number, r: any) => s + parseFloat(r.amount ?? '0'), 0);
 
 /** POST /api/wallets/set-balance — скорректировать баланс кошелька (сейф, топливо, гараж) */
-export async function POST(request: Request) {
-  try {
+export const POST = createWebApiHandler(
+  {
+    routeName: 'web:/api/wallets/set-balance',
+    roles: ['admin', 'owner'],
+    requiredModule: 'finance',
+  },
+  async ({ request, auth }) => {
     const { wallet, target_amount, notes, audited_by } = (await request.json()) as {
       wallet: string;
       target_amount: string | number;
       notes?: string;
       audited_by?: string;
+    };
+
+    const organizationId = auth.organizationId || DEFAULT_ORGANIZATION_ID;
+    const ids = resolveOrganizationFinanceIds(auth.orgSettings);
+    const WALLET_IDS: Record<string, string> = {
+      bank: ids.bankId,
+      cash: ids.cashId,
+      fuel_card: ids.fuelCardId,
+      garage: ids.garageId,
     };
 
     const walletId = WALLET_IDS[wallet];
@@ -40,31 +49,56 @@ export async function POST(request: Request) {
 
     const supabase = createAdminClient();
 
-    const { data: adminUser } = await (supabase.from('users') as any)
+    const { data: actorUser } = await (supabase.from('users') as any)
       .select('id, name')
-      .or('roles.cs.{admin},roles.cs.{owner}')
-      .limit(1)
-      .single();
+      .eq('id', auth.userId)
+      .maybeSingle();
 
-    if (!adminUser) return NextResponse.json({ error: 'Администратор не найден' }, { status: 500 });
+    const createdById = actorUser?.id || auth.userId;
+    const actorName = audited_by || actorUser?.name || 'Директор';
 
-    const BANK_ID = WALLET_IDS.bank!;
-    const CASH_ID = WALLET_IDS.cash!;
-    const FUEL_CARD_ID = WALLET_IDS.fuel_card!;
-    const GARAGE_ID = WALLET_IDS.garage!;
+    const BANK_ID = ids.bankId;
+    const CASH_ID = ids.cashId;
+    const FUEL_CARD_ID = ids.fuelCardId;
+    const GARAGE_ID = ids.garageId;
+    const CASH_COLLECT_CAT = ids.cashCollectCat;
 
     // 1. Получаем последний подтвержденный суточный аудит
-    const { data: latestAudit } = await (supabase.from('daily_finance_audits') as any)
+    const { data: latestAudit, error: auditReadError } = await (
+      supabase.from('daily_finance_audits') as any
+    )
       .select('*')
+      .eq('organization_id', organizationId)
       .eq('status', 'confirmed')
       .order('date', { ascending: false })
       .order('audited_at', { ascending: false })
       .limit(1)
       .maybeSingle();
 
-    const baseCash = Number(latestAudit?.safe_cash_actual ?? 29000);
-    const baseFuel = Math.max(0, Number(latestAudit?.fuel_card_balance ?? 926.13));
-    const auditCutoff = latestAudit?.audited_at || `${latestAudit?.date ?? '2026-10-14'}T09:57:13Z`;
+    if (auditReadError) {
+      logger.error(
+        'Failed to read latest audit in set-balance',
+        { organizationId },
+        auditReadError,
+      );
+      return NextResponse.json(
+        { error: `Ошибка чтения аудита: ${auditReadError.message}` },
+        { status: 500 },
+      );
+    }
+
+    const fallbackSafeCash =
+      auth.orgSettings?.finance?.default_safe_cash_base ??
+      (organizationId === DEFAULT_ORGANIZATION_ID ? 29000 : 0);
+    const fallbackFuelCard =
+      auth.orgSettings?.finance?.default_fuel_card_base ??
+      (organizationId === DEFAULT_ORGANIZATION_ID ? 926.13 : 0);
+
+    const baseCash = Number(latestAudit?.safe_cash_actual ?? fallbackSafeCash);
+    const baseFuel = Math.max(0, Number(latestAudit?.fuel_card_balance ?? fallbackFuelCard));
+    const auditCutoff =
+      latestAudit?.audited_at ||
+      (latestAudit?.date ? `${latestAudit.date}T09:57:13Z` : '1970-01-01T00:00:00Z');
 
     // 2. Считаем фактические движения
     const [
@@ -81,22 +115,29 @@ export async function POST(request: Request) {
     ] = await Promise.all([
       (supabase.from('trip_orders') as any)
         .select('amount')
+        .eq('organization_id', organizationId)
         .in('payment_method', ['bank_invoice', 'qr'])
         .eq('settlement_status', 'completed')
         .eq('lifecycle_status', 'approved'),
       (supabase.from('transactions') as any)
         .select('amount')
+        .eq('organization_id', organizationId)
         .eq('to_wallet_id', BANK_ID)
         .eq('lifecycle_status', 'approved')
         .eq('settlement_status', 'completed'),
       (supabase.from('transactions') as any)
         .select('amount')
+        .eq('organization_id', organizationId)
         .eq('from_wallet_id', BANK_ID)
         .eq('lifecycle_status', 'approved')
         .eq('settlement_status', 'completed'),
-      (supabase.from('cash_collections') as any).select('amount').gt('created_at', auditCutoff),
+      (supabase.from('cash_collections') as any)
+        .select('amount')
+        .eq('organization_id', organizationId)
+        .gt('created_at', auditCutoff),
       (supabase.from('transactions') as any)
         .select('amount')
+        .eq('organization_id', organizationId)
         .eq('to_wallet_id', CASH_ID)
         .eq('lifecycle_status', 'approved')
         .eq('settlement_status', 'completed')
@@ -104,29 +145,34 @@ export async function POST(request: Request) {
         .gt('created_at', auditCutoff),
       (supabase.from('transactions') as any)
         .select('amount')
+        .eq('organization_id', organizationId)
         .eq('from_wallet_id', CASH_ID)
         .eq('lifecycle_status', 'approved')
         .eq('settlement_status', 'completed')
         .gt('created_at', auditCutoff),
       (supabase.from('transactions') as any)
         .select('amount')
+        .eq('organization_id', organizationId)
         .eq('to_wallet_id', FUEL_CARD_ID)
         .eq('lifecycle_status', 'approved')
         .eq('settlement_status', 'completed')
         .gt('created_at', auditCutoff),
       (supabase.from('transactions') as any)
         .select('amount')
+        .eq('organization_id', organizationId)
         .eq('from_wallet_id', FUEL_CARD_ID)
         .eq('lifecycle_status', 'approved')
         .eq('settlement_status', 'completed')
         .gt('created_at', auditCutoff),
       (supabase.from('transactions') as any)
         .select('amount')
+        .eq('organization_id', organizationId)
         .eq('to_wallet_id', GARAGE_ID)
         .eq('lifecycle_status', 'approved')
         .eq('settlement_status', 'completed'),
       (supabase.from('transactions') as any)
         .select('amount')
+        .eq('organization_id', organizationId)
         .eq('from_wallet_id', GARAGE_ID)
         .eq('lifecycle_status', 'approved')
         .eq('settlement_status', 'completed'),
@@ -155,10 +201,13 @@ export async function POST(request: Request) {
     const delta = target - current;
 
     const CAT_OTHER_INCOME = '68225ea2-d7de-4442-8ed8-ce2366b5d369';
-    const CAT_OTHER_EXPENSE = 'df1022df-4ea6-46fc-b9aa-f3c9eb4e7f30';
+    const CAT_OTHER_EXPENSE = ids.otherCat || 'df1022df-4ea6-46fc-b9aa-f3c9eb4e7f30';
 
     const now = new Date();
-    const todayStr = now.toISOString().slice(0, 10);
+    const TIMEZONE_OFFSET_HOURS = 5; // Asia/Yekaterinburg (UTC+5)
+    const todayStr = new Date(now.getTime() + TIMEZONE_OFFSET_HOURS * 3600 * 1000)
+      .toISOString()
+      .slice(0, 10);
     const isIncome = delta > 0;
     const adjustmentAmount = Math.abs(delta).toFixed(2);
 
@@ -173,7 +222,8 @@ export async function POST(request: Request) {
             ? 'Корректировка топливной карты'
             : 'Корректировка остатка';
 
-      await (supabase.from('transactions') as any).insert({
+      const { error: txError } = await (supabase.from('transactions') as any).insert({
+        organization_id: organizationId,
         direction: isIncome ? 'income' : 'expense',
         amount: adjustmentAmount,
         category_id: isIncome ? CAT_OTHER_INCOME : CAT_OTHER_EXPENSE,
@@ -181,20 +231,35 @@ export async function POST(request: Request) {
         lifecycle_status: 'approved',
         settlement_status: 'completed',
         description: notes || defaultDesc,
-        created_by: adminUser.id,
+        created_by: createdById,
         // Записываем за 1 сек до аудита, чтобы точка отсчета аудита фиксировала новый баланс
         created_at: new Date(now.getTime() - 1000).toISOString(),
         idempotency_key: crypto.randomUUID(),
       });
+
+      if (txError) {
+        logger.error(
+          'Failed to insert adjustment transaction in set-balance',
+          { organizationId, wallet },
+          txError,
+        );
+        return NextResponse.json(
+          { error: `Не удалось создать проводку корректировки: ${txError.message}` },
+          { status: 500 },
+        );
+      }
     }
 
     // 4. Фиксируем новый подтвержденный остаток в daily_finance_audits (для сейфа или топлива)
     if (wallet === 'cash' || wallet === 'fuel_card') {
+      const auditId =
+        organizationId === DEFAULT_ORGANIZATION_ID ? todayStr : `${organizationId}:${todayStr}`;
       const auditPayload = {
-        id: todayStr,
+        id: auditId,
+        organization_id: organizationId,
         date: todayStr,
         audited_at: now.toISOString(),
-        audited_by: audited_by || adminUser.name || 'Директор',
+        audited_by: actorName,
         safe_cash_actual: wallet === 'cash' ? target : cashBalance,
         safe_cash_expected: wallet === 'cash' ? current : cashBalance,
         safe_discrepancy: wallet === 'cash' ? delta : 0,
@@ -204,13 +269,29 @@ export async function POST(request: Request) {
         updated_at: now.toISOString(),
       };
 
-      await (supabase.from('daily_finance_audits') as any).upsert(auditPayload, {
-        onConflict: 'date',
-      });
+      const { error: auditError } = await (supabase.from('daily_finance_audits') as any).upsert(
+        auditPayload,
+        {
+          onConflict: 'organization_id,date',
+        },
+      );
+
+      if (auditError) {
+        logger.error(
+          'Failed to upsert daily_finance_audits in set-balance',
+          { organizationId, wallet, todayStr },
+          auditError,
+        );
+        return NextResponse.json(
+          { error: `Не удалось зафиксировать остаток в журнале аудита: ${auditError.message}` },
+          { status: 500 },
+        );
+      }
     }
 
-    // 5. Очищаем кэш балансов кошельков
-    invalidateWalletsCache();
+    // 5. Очищаем кэш балансов кошельков и суточного баланса
+    invalidateWalletsCache(organizationId);
+    invalidateDailyBalanceCache(todayStr);
 
     return NextResponse.json({
       ok: true,
@@ -220,7 +301,5 @@ export async function POST(request: Request) {
       delta: delta.toFixed(2),
       message: 'Остаток успешно скорректирован',
     });
-  } catch (err: any) {
-    return NextResponse.json({ error: err?.message ?? 'Ошибка сервера' }, { status: 500 });
-  }
-}
+  },
+);

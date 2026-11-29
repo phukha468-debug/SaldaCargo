@@ -2,7 +2,9 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import { syncTBankBalance, fetchTBankStatement, TBankOperation } from '@/lib/tbank';
 import { NextResponse } from 'next/server';
-import { getMaxBotEnv } from '@saldacargo/shared';
+import { DEFAULT_ORGANIZATION_ID, getMaxBotEnv } from '@saldacargo/shared';
+import { invalidateWalletsCache } from '@saldacargo/domain-service';
+import { createWebApiHandler } from '@/lib/api';
 
 const BANK_ID = '10000000-0000-0000-0000-000000000001';
 const CASH_ID = '10000000-0000-0000-0000-000000000002';
@@ -574,8 +576,13 @@ export async function GET(request: Request) {
   }
 }
 
-export async function POST(request: Request) {
-  try {
+export const POST = createWebApiHandler(
+  {
+    routeName: 'web:/api/finance/daily-balance',
+    roles: ['admin', 'owner'],
+    requiredModule: 'finance',
+  },
+  async ({ request, auth }) => {
     const body = await request.json();
     const {
       date,
@@ -589,14 +596,17 @@ export async function POST(request: Request) {
 
     if (!date) return NextResponse.json({ error: 'Дата обязательна' }, { status: 400 });
 
+    const organizationId = auth.organizationId || DEFAULT_ORGANIZATION_ID;
     const supabase = createAdminClient();
     const actual = parseFloat(safe_cash_actual ?? '0');
     const expected = parseFloat(safe_cash_expected ?? '0');
     const discrepancy = actual - expected;
     const status = Math.abs(discrepancy) < 0.01 ? 'confirmed' : 'discrepancy';
 
+    const auditId = organizationId === DEFAULT_ORGANIZATION_ID ? date : `${organizationId}:${date}`;
     const payload = {
-      id: date,
+      id: auditId,
+      organization_id: organizationId,
       date,
       audited_at: new Date().toISOString(),
       audited_by: audited_by || 'Директор',
@@ -611,11 +621,14 @@ export async function POST(request: Request) {
     };
 
     const { data, error } = await (supabase.from('daily_finance_audits') as any)
-      .upsert(payload, { onConflict: 'date' })
+      .upsert(payload, { onConflict: 'organization_id,date' })
       .select()
       .single();
 
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+    invalidateWalletsCache(organizationId);
+    invalidateDailyBalanceCache(date);
 
     // 2. Отправка отчёта руководителю в мессенджер MAX
     const maxToken = getMaxBotEnv()?.token;
@@ -677,7 +690,5 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json({ ok: true, audit: data });
-  } catch (err: any) {
-    return NextResponse.json({ error: err?.message ?? 'Ошибка сервера' }, { status: 500 });
-  }
-}
+  },
+);
