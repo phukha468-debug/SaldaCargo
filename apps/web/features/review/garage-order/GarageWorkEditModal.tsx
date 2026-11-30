@@ -63,6 +63,8 @@ export function GarageWorkEditModal({
   const [addMechOpenKey, setAddMechOpenKey] = useState<string | null>(null);
   const [adminNote, setAdminNote] = useState<string>(order.admin_note || '');
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
 
   const [items, setItems] = useState<EditableWorkItem[]>(() => {
@@ -241,6 +243,29 @@ export function GarageWorkEditModal({
       setError((err as Error).message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleDeleteOrder() {
+    setDeleting(true);
+    setError('');
+    try {
+      const res = await fetch(`/api/garage/orders/${order.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'cancel',
+          admin_note: adminNote.trim() || 'Отменён на ревью — работа не выполнена',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? 'Ошибка удаления наряда');
+      onSaved();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setDeleting(false);
+      setConfirmDelete(false);
     }
   }
 
@@ -529,21 +554,56 @@ export function GarageWorkEditModal({
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-extrabold text-slate-700 cursor-pointer"
-            >
-              Отмена
-            </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={saving}
-              className="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-black uppercase tracking-wide shadow-sm cursor-pointer disabled:opacity-50"
-            >
-              {saving ? 'Сохранение...' : '✓ Сохранить изменения'}
-            </button>
+            {confirmDelete ? (
+              <>
+                <span className="text-xs font-bold text-rose-700">
+                  Удалить наряд №{order.order_number}?
+                </span>
+                <button
+                  type="button"
+                  onClick={handleDeleteOrder}
+                  disabled={deleting}
+                  className="px-3.5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                >
+                  {deleting ? 'Удаление...' : 'Да, удалить'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  disabled={deleting}
+                  className="px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-extrabold text-slate-700 cursor-pointer disabled:opacity-50"
+                >
+                  Нет
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  disabled={saving || deleting}
+                  className="px-3.5 py-2.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-extrabold text-rose-700 cursor-pointer disabled:opacity-50"
+                >
+                  Удалить наряд
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  disabled={saving}
+                  className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-extrabold text-slate-700 cursor-pointer disabled:opacity-50"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  disabled={saving}
+                  className="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-black uppercase tracking-wide shadow-sm cursor-pointer disabled:opacity-50"
+                >
+                  {saving ? 'Сохранение...' : '✓ Сохранить изменения'}
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>
