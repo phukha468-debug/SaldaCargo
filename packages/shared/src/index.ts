@@ -4,6 +4,15 @@ import { v4 as uuidv4 } from 'uuid';
 import * as crypto from 'crypto';
 import { matchesAnyOrgPattern, type OrganizationSettings } from './orgSettings';
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Проверяет, является ли строка валидным UUID (формат PostgreSQL `uuid`).
+ */
+export function isValidUuid(value: string | null | undefined): value is string {
+  return typeof value === 'string' && UUID_REGEX.test(value);
+}
+
 /**
  * Генерирует детерминированный UUID на основе сида (строки).
  * Защищает от задвоений в БД за счёт PostgreSQL UNIQUE ограничения на idempotency_key.
@@ -17,6 +26,15 @@ export function generateDeterministicUuid(seed: string): string {
     '8' + hash.substring(17, 20),
     hash.substring(20, 32),
   ].join('-');
+}
+
+/**
+ * Гарантирует валидный PostgreSQL UUID для колонки `idempotency_key`:
+ * если переданная строка уже UUID — возвращает её без изменений,
+ * иначе детерминированно преобразует в UUID v4.
+ */
+export function toIdempotencyUuid(seed: string): string {
+  return isValidUuid(seed) ? seed : generateDeterministicUuid(seed);
 }
 
 /**

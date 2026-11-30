@@ -2,7 +2,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
+import { DEFAULT_ORGANIZATION_ID, toIdempotencyUuid } from '@saldacargo/shared';
 import { invalidateDailyBalanceCache } from '../daily-balance/route';
 
 const BANK_ID = '10000000-0000-0000-0000-000000000001';
@@ -125,7 +125,7 @@ export async function POST(req: Request) {
 
       for (let i = 0; i < body.items.length; i++) {
         const item = body.items[i]!;
-        const idempKey = `debit-split:${body.bank_operation_id}:${i}:${Date.now()}`;
+        const idempKey = crypto.randomUUID();
         const { data: tx, error: txErr } = await (supabase.from('transactions') as any)
           .insert({
             organization_id: organizationId,
@@ -209,10 +209,11 @@ export async function POST(req: Request) {
 
     for (const op of body.operations) {
       const txDate = op.operationDate || new Date().toISOString();
+      const opIdempKey = toIdempotencyUuid(op.operationId);
       const { data: existing } = await (supabase.from('transactions') as any)
         .select('id')
         .eq('organization_id', organizationId)
-        .eq('idempotency_key', op.operationId)
+        .eq('idempotency_key', opIdempKey)
         .maybeSingle();
 
       if (existing) continue;
@@ -229,7 +230,7 @@ export async function POST(req: Request) {
         settlement_status: 'completed',
         transaction_date: txDate,
         created_at: txDate,
-        idempotency_key: op.operationId,
+        idempotency_key: opIdempKey,
         created_by: actorId,
       });
 

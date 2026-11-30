@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
   addMoney,
   generateDeterministicUuid,
+  isValidUuid,
+  toIdempotencyUuid,
   calculateWalletBalance,
   calcTripTotals,
   isDebtPaymentMethod,
@@ -24,6 +26,24 @@ describe('financial & domain invariants', () => {
     expect(u1).toBe(u2);
     expect(u1).not.toBe(u3);
     expect(u1).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+
+  it('isValidUuid & toIdempotencyUuid guarantee valid PostgreSQL UUIDs', () => {
+    const validUuid = 'e7792868-ceaf-0063-89c2-a4b4a5c229c4';
+    const invalidComposite = `debit-split:${validUuid}:0:1795958657053`;
+
+    expect(isValidUuid(validUuid)).toBe(true);
+    expect(isValidUuid(invalidComposite)).toBe(false);
+    expect(isValidUuid(null)).toBe(false);
+    expect(isValidUuid(undefined)).toBe(false);
+
+    // Уже валидный UUID возвращается без изменений (обратная совместимость с bankDebitMatching)
+    expect(toIdempotencyUuid(validUuid)).toBe(validUuid);
+
+    // Невалидная строка детерминированно преобразуется в валидный UUID
+    const converted = toIdempotencyUuid(invalidComposite);
+    expect(isValidUuid(converted)).toBe(true);
+    expect(converted).toBe(toIdempotencyUuid(invalidComposite));
   });
 
   it('calculateWalletBalance honors dual-axis invariant (approved && completed only)', () => {

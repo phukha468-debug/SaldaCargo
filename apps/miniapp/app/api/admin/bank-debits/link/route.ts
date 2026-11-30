@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createMiniappApiHandler } from '@/lib/api';
 import { invalidateWalletsCache, resolveOrganizationFinanceIds } from '@saldacargo/domain-service';
+import { toIdempotencyUuid } from '@saldacargo/shared';
 
 const FALLBACK_BANK_ID = '10000000-0000-0000-0000-000000000001';
 const DEFAULT_OTHER_EXPENSE_CAT = 'df1022df-4ea6-46fc-b9aa-f3c9eb4e7f30';
@@ -114,7 +115,7 @@ export const POST = createMiniappApiHandler(
 
       for (let i = 0; i < body.items.length; i++) {
         const item = body.items[i]!;
-        const idempKey = `debit-split:${body.bank_operation_id}:${i}:${Date.now()}`;
+        const idempKey = crypto.randomUUID();
         const { data: tx, error: txErr } = await (supabase.from('transactions') as any)
           .insert({
             organization_id: organizationId,
@@ -183,10 +184,11 @@ export const POST = createMiniappApiHandler(
 
     for (const op of body.operations) {
       const txDate = op.operationDate || new Date().toISOString();
+      const opIdempKey = toIdempotencyUuid(op.operationId);
       const { data: existing } = await (supabase.from('transactions') as any)
         .select('id')
         .eq('organization_id', organizationId)
-        .eq('idempotency_key', op.operationId)
+        .eq('idempotency_key', opIdempKey)
         .maybeSingle();
 
       if (existing) continue;
@@ -203,7 +205,7 @@ export const POST = createMiniappApiHandler(
         settlement_status: 'completed',
         transaction_date: txDate,
         created_at: txDate,
-        idempotency_key: op.operationId,
+        idempotency_key: opIdempKey,
         created_by: actorId,
       });
 
