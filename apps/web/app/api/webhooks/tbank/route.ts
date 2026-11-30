@@ -36,18 +36,6 @@ function extractOperationsFromWebhookPayload(payload: any): TBankOperation[] {
   return [];
 }
 
-function formatLocalDateTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  const shifted = new Date(d.getTime() + 5 * 3600 * 1000);
-  const dd = String(shifted.getUTCDate()).padStart(2, '0');
-  const mm = String(shifted.getUTCMonth() + 1).padStart(2, '0');
-  const yyyy = shifted.getUTCFullYear();
-  const hh = String(shifted.getUTCHours()).padStart(2, '0');
-  const min = String(shifted.getUTCMinutes()).padStart(2, '0');
-  return `${dd}.${mm}.${yyyy} ${hh}:${min}`;
-}
-
 /**
  * POST /api/webhooks/tbank
  * Вебхук Т-Бизнес Open API (событие `oper-feed-operation`).
@@ -140,18 +128,16 @@ export async function POST(request: Request) {
       const botUsername = (
         process.env.NEXT_PUBLIC_MAX_BOT_USERNAME || 'id660704814106_bot'
       ).replace(/^@/, '');
-      const miniappDeepLink = `https://max.ru/${botUsername}?startapp=unmatched_debits`;
 
+      const truncate = (s: string, max: number) =>
+        s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
+
+      const shortReceiver = truncate(receiver, 36);
+      const shortDesc = truncate(desc, 70);
       const text =
-        `💳 Списание с Р/С Т-Банк — требуется привязка\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `Сумма: ${amountFormatted} ₽\n` +
-        `Дата: ${formatLocalDateTime(opDate)}\n` +
-        `Получатель: ${receiver}\n` +
-        `Назначение: ${desc}\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `Привяжите списание к расходной позиции в мини-приложении (или разбейте по статьям), чтобы сумма не потерялась и не задвоилась:\n` +
-        `📱 ${miniappDeepLink}`;
+        shortDesc && shortDesc !== shortReceiver
+          ? `💳 −${amountFormatted} ₽ · ${shortReceiver}\n${shortDesc}`
+          : `💳 −${amountFormatted} ₽ · ${shortReceiver}`;
 
       const attachments = [
         {
