@@ -1,8 +1,9 @@
 export const BANK_ID = '10000000-0000-0000-0000-000000000001';
 export const CASH_ID = '10000000-0000-0000-0000-000000000002';
 export const FUEL_CARD_ID = '10000000-0000-0000-0000-000000000004';
+export const FUEL_CUBE_ID = '10000000-0000-0000-0000-000000000006';
 
-export type WalletFilter = 'all' | 'bank' | 'cash' | 'fuel_card';
+export type WalletFilter = 'all' | 'bank' | 'cash' | 'fuel_card' | 'fuel_cube';
 export type PeriodMode = 'day' | 'week' | 'month';
 
 export interface WarehousePartItem {
@@ -133,6 +134,16 @@ export interface DailyBalanceData {
       outflow: number;
       evening: number;
     };
+    fuel_cube?: {
+      id: string;
+      name: string;
+      morning: number;
+      inflow: number;
+      outflow: number;
+      evening: number;
+      liters: number;
+      price_per_liter: number;
+    };
   };
   audit: {
     id: string;
@@ -215,7 +226,7 @@ export interface IncomeItem {
   id: string;
   title: string;
   category: string;
-  wallet: 'bank' | 'cash' | 'fuel_card';
+  wallet: 'bank' | 'cash' | 'fuel_card' | 'fuel_cube';
   walletName: string;
   author: string;
   amount: number;
@@ -241,7 +252,7 @@ export interface ExpenseSubItem {
   time: string;
   category?: string;
   categoryId?: string | null;
-  wallet?: 'bank' | 'cash' | 'fuel_card';
+  wallet?: 'bank' | 'cash' | 'fuel_card' | 'fuel_cube';
   walletName?: string;
   rawTx?: RawTx;
   bankOp?: TBankOp;
@@ -254,7 +265,7 @@ export interface ExpenseItem {
   title: string;
   category: string;
   categoryId?: string | null;
-  wallet: 'bank' | 'cash' | 'fuel_card';
+  wallet: 'bank' | 'cash' | 'fuel_card' | 'fuel_cube';
   walletName: string;
   author: string;
   amount: number;

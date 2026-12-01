@@ -1429,8 +1429,13 @@ const EXPENSE_CATEGORIES = [
   { id: '62cebf3f-9982-4cc6-904b-48c6169cf5e4', name: 'ГСМ', code: 'FUEL' },
   { id: '9d18370d-3228-4f2a-8530-52b168cfa8d7', name: 'Запчасти', code: 'REPAIR_PARTS' },
   { id: '8c5f3080-d0a8-49ea-b759-3286f2084940', name: 'Сторонний ремонт', code: 'REPAIR_EXTERNAL' },
+  { id: '59ef1110-6c3f-49c7-a29c-b9e97a3a3d92', name: 'Аренда', code: 'RENT' },
   { id: 'f4a66f83-63c0-4ba0-8eaa-0d42ce19d3ca', name: 'Налоги / Страховки', code: 'TAX' },
-  { id: '73f565eb-f509-4538-9658-9cdff69bee37', name: 'Офис и связь', code: 'OFFICE_COMMS' },
+  {
+    id: '73f565eb-f509-4538-9658-9cdff69bee37',
+    name: 'Офис / Связь / Реклама',
+    code: 'OFFICE_COMMS',
+  },
   { id: 'df1022df-4ea6-46fc-b9aa-f3c9eb4e7f30', name: 'Прочий расход', code: 'OTHER_EXPENSE' },
 ];
 
@@ -1451,10 +1456,23 @@ function AddTransactionForm({
   const [categoryId, setCategoryId] = useState('');
   const [amount, setAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('cash');
+  const [targetPool, setTargetPool] = useState<'none' | 'fuel_cube' | 'fuel_card'>('none');
   const [description, setDescription] = useState('');
   const [error, setError] = useState('');
 
-  const categories = direction === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+  const { data: dynamicExpenseCats } = useQuery<Array<{ id: string; name: string; code: string }>>({
+    queryKey: ['driver-expense-categories'],
+    queryFn: () => fetch('/api/driver/categories').then((r) => (r.ok ? r.json() : [])),
+    enabled: direction === 'expense',
+    staleTime: 60000,
+  });
+
+  const categories =
+    direction === 'income'
+      ? INCOME_CATEGORIES
+      : dynamicExpenseCats && dynamicExpenseCats.length > 0
+        ? dynamicExpenseCats.filter((c) => !c.code?.startsWith('PAYROLL_'))
+        : EXPENSE_CATEGORIES;
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -1466,6 +1484,7 @@ function AddTransactionForm({
           category_id: categoryId,
           amount,
           payment_method: paymentMethod,
+          target_pool: direction === 'expense' ? targetPool : 'none',
           description,
         }),
       }).then(async (r) => {
@@ -1496,6 +1515,65 @@ function AddTransactionForm({
           ✕
         </button>
       </div>
+
+      {/* Быстрый выбор пула топлива для расхода */}
+      {direction === 'expense' && (
+        <div className="space-y-1.5">
+          <label className="text-[10px] font-black text-zinc-400 uppercase tracking-widest">
+            Назначение платежа (без дублей)
+          </label>
+          <div className="grid grid-cols-3 gap-1.5 text-[10px] font-black uppercase">
+            <button
+              type="button"
+              onClick={() => setTargetPool('none')}
+              className={`py-2 px-1.5 rounded-lg border-2 transition ${
+                targetPool === 'none'
+                  ? 'border-zinc-900 bg-zinc-900 text-white'
+                  : 'border-zinc-200 text-zinc-600'
+              }`}
+            >
+              🏢 Бизнес / Офис
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTargetPool('fuel_cube');
+                const fuelCat = categories.find(
+                  (c) => c.code === 'FUEL' || c.name.toLowerCase().includes('гсм'),
+                );
+                if (fuelCat) setCategoryId(fuelCat.id);
+                if (!amount) setAmount('60000');
+                if (!description) setDescription('Покупка Кубика ДТ (1 000 л × 60 ₽)');
+              }}
+              className={`py-2 px-1.5 rounded-lg border-2 transition ${
+                targetPool === 'fuel_cube'
+                  ? 'border-orange-500 bg-orange-50 text-orange-800'
+                  : 'border-zinc-200 text-zinc-600'
+              }`}
+            >
+              🛢️ В Кубик 60₽/л
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTargetPool('fuel_card');
+                const fuelCat = categories.find(
+                  (c) => c.code === 'FUEL' || c.name.toLowerCase().includes('гсм'),
+                );
+                if (fuelCat) setCategoryId(fuelCat.id);
+                if (!description) setDescription('Пополнение ТК');
+              }}
+              className={`py-2 px-1.5 rounded-lg border-2 transition ${
+                targetPool === 'fuel_card'
+                  ? 'border-amber-500 bg-amber-50 text-amber-800'
+                  : 'border-zinc-200 text-zinc-600'
+              }`}
+            >
+              ⛽ На ТК
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Категория */}
       <div className="space-y-2">

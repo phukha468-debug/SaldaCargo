@@ -359,5 +359,66 @@ describe('syncTripFinancials', () => {
         i.payload?.to_wallet_id === FINANCIAL_WALLETS.CASH,
     );
     expect(safeIncome).toBeUndefined();
+
+    // Cash expense paid out of un-surrendered pocket cash must NOT deduct from office Safe (CASH)
+    const cashExpTx = inserts.find((i) => i.payload?.amount === '1200.00');
+    expect(cashExpTx?.payload?.from_wallet_id).toBe('wallet-driver-2');
+  });
+
+  it('routes cube and fuel_card trip expenses to pool wallets and driver_personal to CASH', async () => {
+    const tripId = 'trip-pools-1';
+    const { supabase, ops } = createMockSupabase({
+      trip: {
+        id: tripId,
+        asset_id: 'asset-valdai-1',
+        trip_number: 77,
+        driver_id: 'driver-3',
+        driver: { id: 'driver-3', name: 'Алексей' },
+        started_at: '2026-11-25T10:00:00Z',
+        lifecycle_status: 'approved',
+        admin_note: '',
+        driver_note: '',
+        trip_orders: [],
+      },
+      trip_expenses: [
+        {
+          id: 'exp-cube',
+          organization_id: '00000000-0000-4000-8000-000000000001',
+          trip_id: tripId,
+          payment_method: 'cube',
+          amount: '9000.00',
+          description: 'Кубик 150 л',
+        },
+        {
+          id: 'exp-tk',
+          organization_id: '00000000-0000-4000-8000-000000000001',
+          trip_id: tripId,
+          payment_method: 'fuel_card',
+          amount: '8200.00',
+          description: 'ОПТИ-24',
+        },
+        {
+          id: 'exp-personal',
+          organization_id: '00000000-0000-4000-8000-000000000001',
+          trip_id: tripId,
+          payment_method: 'driver_personal',
+          amount: '2500.00',
+          description: 'Нал свои на АЗС',
+        },
+      ],
+    });
+
+    await syncTripFinancials(supabase, tripId, 'admin-1');
+    const inserts = ops.filter((o) => o.table === 'transactions' && o.action === 'insert');
+
+    const cubeTx = inserts.find((i) => i.payload?.amount === '9000.00');
+    expect(cubeTx?.payload?.from_wallet_id).toBe(FINANCIAL_WALLETS.FUEL_CUBE);
+    expect(cubeTx?.payload?.asset_id).toBe('asset-valdai-1');
+
+    const tkTx = inserts.find((i) => i.payload?.amount === '8200.00');
+    expect(tkTx?.payload?.from_wallet_id).toBe(FINANCIAL_WALLETS.FUEL_CARD);
+
+    const personalTx = inserts.find((i) => i.payload?.amount === '2500.00');
+    expect(personalTx?.payload?.from_wallet_id).toBe(FINANCIAL_WALLETS.CASH);
   });
 });

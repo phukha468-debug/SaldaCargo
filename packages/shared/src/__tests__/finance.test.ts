@@ -6,6 +6,7 @@ import {
   toIdempotencyUuid,
   calculateWalletBalance,
   calcTripTotals,
+  calcTrip,
   isDebtPaymentMethod,
   calcPartStock,
   getStockStatus,
@@ -135,5 +136,48 @@ describe('financial & domain invariants', () => {
     expect(getStockStatus(0, 5)).toBe('empty');
     expect(getStockStatus(3, 5)).toBe('low');
     expect(getStockStatus(6, 5)).toBe('ok');
+  });
+
+  it('calcTrip counts Cube, Fuel Card, Cash fuel, dynamic loaders_data and mileage in vehicle unit economics', () => {
+    const metrics = calcTrip({
+      started_at: '2026-11-20T08:00:00Z',
+      odometer_start: 120000,
+      odometer_end: 120450,
+      trip_orders: [
+        {
+          amount: '35000.00',
+          driver_pay: '7000.00',
+          loaders_data: [{ pay: '1400.00' }, { pay: '1400.00' }],
+          lifecycle_status: 'approved',
+          settlement_status: 'completed',
+        },
+      ],
+      trip_expenses: [
+        {
+          amount: '8400.00',
+          payment_method: 'cube',
+          description: '140 л ДТ из кубика (60 ₽/л)',
+        },
+        {
+          amount: '3600.00',
+          payment_method: 'fuel_card',
+          description: 'Дозаправка по ТК ОПТИ-24',
+        },
+        {
+          amount: '600.00',
+          payment_method: 'cash',
+          category: { name: 'Шиномонтаж', code: 'TIRE' },
+        },
+      ],
+    });
+
+    expect(metrics.mileage).toBe(450);
+    expect(metrics.revenue).toBe(35000);
+    expect(metrics.driverPay).toBe(7000);
+    expect(metrics.loaderPay).toBe(2800);
+    expect(metrics.fuelExpense).toBe(12000);
+    expect(metrics.totalExpenses).toBe(12600);
+    // Чистая прибыль конкретного авто за рейс = 35000 - 7000 - 2800 - 12600 = 12 600 ₽
+    expect(metrics.profit).toBe(12600);
   });
 });

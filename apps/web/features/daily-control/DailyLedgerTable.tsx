@@ -5,6 +5,7 @@ import {
   BANK_ID,
   CASH_ID,
   FUEL_CARD_ID,
+  FUEL_CUBE_ID,
   type DailyBalanceData,
   type EditingTxState,
   type ExpenseItem,
@@ -22,7 +23,7 @@ interface UnifiedRow {
   direction: 'income' | 'expense';
   time: string;
   dateSort: number;
-  wallet: 'bank' | 'cash' | 'fuel_card';
+  wallet: 'bank' | 'cash' | 'fuel_card' | 'fuel_cube';
   walletLabel: string;
   category: string;
   title: string;
@@ -78,7 +79,14 @@ export function DailyLedgerTable({
     const list: UnifiedRow[] = [];
 
     for (const exp of expenseItems) {
-      const wLabel = exp.wallet === 'bank' ? '🏦 Р/С' : exp.wallet === 'cash' ? '🔒 Сейф' : '⛽ ТК';
+      const wLabel =
+        exp.wallet === 'bank'
+          ? '🏦 Р/С'
+          : exp.wallet === 'cash'
+            ? '🔒 Сейф'
+            : exp.wallet === 'fuel_cube'
+              ? '🛢️ Кубик'
+              : '⛽ ТК';
       let isLinkedToBank: boolean | null = null;
       if (exp.wallet === 'bank') {
         if (exp.bankOp && !exp.rawTx) {
@@ -106,7 +114,14 @@ export function DailyLedgerTable({
     }
 
     for (const inc of incomeItems) {
-      const wLabel = inc.wallet === 'bank' ? '🏦 Р/С' : inc.wallet === 'cash' ? '🔒 Сейф' : '⛽ ТК';
+      const wLabel =
+        inc.wallet === 'bank'
+          ? '🏦 Р/С'
+          : inc.wallet === 'cash'
+            ? '🔒 Сейф'
+            : inc.wallet === 'fuel_cube'
+              ? '🛢️ Кубик'
+              : '⛽ ТК';
       let isLinkedToBank: boolean | null = null;
       if (inc.wallet === 'bank') {
         isLinkedToBank = Boolean(inc.isLinked || (inc.rawTx && !inc.canLinkToTrip));
@@ -162,7 +177,13 @@ export function DailyLedgerTable({
 
   const openEditFromExpense = (exp: ExpenseItem) => {
     const walletId =
-      exp.wallet === 'cash' ? CASH_ID : exp.wallet === 'fuel_card' ? FUEL_CARD_ID : BANK_ID;
+      exp.wallet === 'cash'
+        ? CASH_ID
+        : exp.wallet === 'fuel_card'
+          ? FUEL_CARD_ID
+          : exp.wallet === 'fuel_cube'
+            ? FUEL_CUBE_ID
+            : BANK_ID;
     onEditTx({
       id: exp.id,
       description: exp.title,
@@ -186,7 +207,13 @@ export function DailyLedgerTable({
 
   const openEditFromIncome = (inc: IncomeItem) => {
     const walletId =
-      inc.wallet === 'cash' ? CASH_ID : inc.wallet === 'fuel_card' ? FUEL_CARD_ID : BANK_ID;
+      inc.wallet === 'cash'
+        ? CASH_ID
+        : inc.wallet === 'fuel_card'
+          ? FUEL_CARD_ID
+          : inc.wallet === 'fuel_cube'
+            ? FUEL_CUBE_ID
+            : BANK_ID;
     onEditTx({
       id: inc.id,
       description: inc.title,

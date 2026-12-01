@@ -35,7 +35,7 @@ export async function syncTripFinancials(
   let tripQuery = (supabase.from('trips') as any)
     .select(
       `
-      id, organization_id, trip_number, driver_id, loader_id, admin_note, driver_note, started_at, created_at, lifecycle_status,
+      id, organization_id, trip_number, asset_id, driver_id, loader_id, admin_note, driver_note, started_at, created_at, lifecycle_status,
       driver:users!trips_driver_id_fkey(id, name),
       trip_orders(
         id, amount, payment_method, settlement_status, lifecycle_status, description,
@@ -182,6 +182,7 @@ export async function syncTripFinancials(
     .maybeSingle();
 
   const tripDate = trip.started_at || trip.created_at || new Date().toISOString();
+  let accountableWalletId: string | null = null;
 
   if (cashTotal > 0) {
     if (isCashNotSurrendered) {
@@ -210,6 +211,8 @@ export async function syncTripFinancials(
             .limit(1)
             .maybeSingle()
         : { data: null };
+
+      accountableWalletId = userWallet?.id ?? null;
 
       const holdDescription = `[CARRYOVER] Рейс №${trip.trip_number} · Наличные на руках (не сданы в кассу)`;
 
@@ -561,22 +564,43 @@ export async function syncTripFinancials(
     if (amountNum <= 0) continue;
 
     let walletId: string | null = null;
+    let shouldPersistTx = false;
+
     if (exp.payment_method === 'fuel_card') {
+      // Списание из предоплаченного пула ТК (0 ₽ в кассовых расходах компании, уменьшает баланс ТК)
       walletId = FUEL_CARD_ID;
-    } else if (exp.payment_method === 'cash') {
-      walletId = CASH_ID;
+      shouldPersistTx = true;
     } else if (exp.payment_method === 'cube') {
+      // Списание из предоплаченного пула Кубика ДТ (0 ₽ в кассовых расходах компании, уменьшает литры/баланс Кубика)
       walletId = FUEL_CUBE_ID;
+      shouldPersistTx = true;
+    } else if (exp.payment_method === 'cash') {
+      // Если наличная выручка рейса НЕ сдана в сейф — водитель потратил деньги из кармана (подотчёта),
+      // поэтому физический сейф офиса (CASH_ID) уменьшать нельзя (сумма уже вычтена из netCashHold).
+      walletId = isCashNotSurrendered && cashTotal > 0 ? accountableWalletId : CASH_ID;
+      shouldPersistTx = true;
+    } else if (exp.payment_method === 'driver_personal') {
+      // Личные деньги водителя — возмещаются из реальной кассы (1 раз)
+      walletId = CASH_ID;
+      shouldPersistTx = true;
     }
 
-    if (!walletId) continue;
+    if (!shouldPersistTx) continue;
 
     const catId =
       exp.category_id ||
       (exp.payment_method === 'fuel_card' || exp.payment_method === 'cube' ? CAT_FUEL : CAT_OTHER);
+    const methodLabel =
+      exp.payment_method === 'cube'
+        ? 'Кубик ДТ'
+        : exp.payment_method === 'fuel_card'
+          ? 'Топливная карта'
+          : exp.payment_method === 'driver_personal'
+            ? 'Личные наличные водителя'
+            : 'Наличные';
     const desc = exp.description
       ? `Расход рейса №${trip.trip_number}: ${exp.description}`
-      : `Расход рейса №${trip.trip_number} (${exp.payment_method === 'cube' ? 'Кубик ДТ' : exp.payment_method === 'fuel_card' ? 'Топливная карта' : 'Наличные'})`;
+      : `Расход рейса №${trip.trip_number} (${methodLabel})`;
 
     const txIdemp = generateDeterministicUuid(`trip-expense-${exp.id}`);
 
@@ -607,6 +631,9 @@ export async function syncTripFinancials(
           description: desc,
           category_id: catId,
           from_wallet_id: walletId,
+          asset_id: trip.asset_id ?? null,
+          related_user_id: trip.driver_id ?? null,
+          transaction_date: tripDate,
           lifecycle_status: 'approved',
           settlement_status: 'completed',
         })
@@ -625,8 +652,11 @@ export async function syncTripFinancials(
           category_id: catId,
           amount: amountNum.toFixed(2),
           from_wallet_id: walletId,
+          asset_id: trip.asset_id ?? null,
+          related_user_id: trip.driver_id ?? null,
           trip_id: tripId,
           description: desc,
+          transaction_date: tripDate,
           lifecycle_status: 'approved',
           settlement_status: 'completed',
           created_by: adminId,
@@ -656,6 +686,10 @@ export async function syncTripFinancials(
 
   for (const tx of allTripExpenseTxs ?? []) {
     if (!activeTxIds.has(tx.id) && !activeTxIds.has(tx.idempotency_key)) {
+      await (supabase.from('trip_expenses') as any)
+        .update({ linked_expense_tx_id: null })
+        .eq('linked_expense_tx_id', tx.id)
+        .eq('organization_id', orgId);
       await (supabase.from('transactions') as any)
         .delete()
         .eq('id', tx.id)

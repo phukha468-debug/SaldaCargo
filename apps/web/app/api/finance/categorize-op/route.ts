@@ -1,12 +1,14 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { invalidateWalletsCache } from '@saldacargo/domain-service';
 import { invalidateDailyBalanceCache } from '../daily-balance/route';
 import fs from 'fs';
 import path from 'path';
 
 const BANK_ID = '10000000-0000-0000-0000-000000000001';
 const FUEL_CARD_ID = '10000000-0000-0000-0000-000000000004';
+const FUEL_CUBE_ID = '10000000-0000-0000-0000-000000000006';
 const WALLET_TRANSFER_CAT = 'b9946a5e-4a33-4ed9-a272-5dee12d4ca93';
 const LOAN_REPAYMENT_CAT = '00000000-0000-0000-0000-000000000020';
 const ADVANCE_CATEGORY_ID = 'a0000000-0000-0000-0000-000000000001';
@@ -110,10 +112,22 @@ export async function POST(req: Request) {
         ? to_wallet_id
         : existingTx?.to_wallet_id || (direction === 'income' ? BANK_ID : null);
 
-    if (direction !== 'income' && (toWallet || category_id === WALLET_TRANSFER_CAT)) {
-      direction = 'transfer';
-      if (!toWallet) toWallet = FUEL_CARD_ID;
-      if (!fromWallet) fromWallet = BANK_ID;
+    const isFuelPoolTarget = toWallet === FUEL_CARD_ID || toWallet === FUEL_CUBE_ID;
+    if (direction !== 'income') {
+      if (category_id === WALLET_TRANSFER_CAT) {
+        direction = 'transfer';
+        if (!toWallet) toWallet = FUEL_CARD_ID;
+        if (!fromWallet) fromWallet = BANK_ID;
+      } else if (toWallet && !isFuelPoolTarget) {
+        // Внутренний перевод между денежными счетами (Р/С ↔ Сейф)
+        direction = 'transfer';
+        if (!fromWallet) fromWallet = BANK_ID;
+      } else if (isFuelPoolTarget) {
+        // Покупка Кубика (60 000 ₽) или вывод средств на ТК:
+        // остаётся реальным расходом компании (direction = 'expense') И пополняет пул (to_wallet_id)
+        direction = 'expense';
+        if (!fromWallet) fromWallet = BANK_ID;
+      }
     }
 
     // Разрешение сотрудника (водителя): если передан явно или автопоиск по имени в описании
@@ -484,6 +498,7 @@ export async function POST(req: Request) {
     // отображались мгновенно без 20-секундной задержки
     invalidateDailyBalanceCache(txDate.slice(0, 10));
     invalidateDailyBalanceCache();
+    invalidateWalletsCache();
 
     return NextResponse.json({
       success: true,

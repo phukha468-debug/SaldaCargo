@@ -5,6 +5,7 @@ import {
   BANK_ID,
   CASH_ID,
   FUEL_CARD_ID,
+  FUEL_CUBE_ID,
   type DailyBalanceData,
   type GaragePartOption,
   type PaymentCalendarItem,
@@ -55,6 +56,7 @@ export interface CreateManualPayload {
   manualDescription: string;
   manualObligationId: string;
   manualTripOrderId: string;
+  targetPool?: 'none' | 'fuel_cube' | 'fuel_card';
 }
 
 export interface LinkBankOpPayload {
@@ -392,6 +394,11 @@ export function useDailyControlData({
             : input.manualWallet === 'fuel'
               ? FUEL_CARD_ID
               : BANK_ID;
+        if (input.targetPool === 'fuel_cube') {
+          toW = FUEL_CUBE_ID;
+        } else if (input.targetPool === 'fuel_card') {
+          toW = FUEL_CARD_ID;
+        }
       } else {
         toW = input.manualWallet === 'safe' ? CASH_ID : BANK_ID;
       }

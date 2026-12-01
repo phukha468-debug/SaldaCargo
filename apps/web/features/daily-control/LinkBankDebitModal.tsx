@@ -25,6 +25,7 @@ export type LinkDebitSubmitPayload =
         description: string;
         amount: number;
         obligation_id?: string | null;
+        target_pool?: 'none' | 'fuel_cube' | 'fuel_card';
       }>;
     };
 
@@ -34,6 +35,7 @@ interface SplitRow {
   description: string;
   amount: string;
   obligationId: string;
+  targetPool: 'none' | 'fuel_cube' | 'fuel_card';
 }
 
 export function LinkBankDebitModal({
@@ -70,6 +72,7 @@ export function LinkBankDebitModal({
       description: '',
       amount: String(debitOp.remainingAmount),
       obligationId: '',
+      targetPool: 'none',
     },
   ]);
 
@@ -123,6 +126,7 @@ export function LinkBankDebitModal({
         description: '',
         amount: rem > 0 ? String(rem) : '',
         obligationId: '',
+        targetPool: 'none',
       },
     ]);
   };
@@ -164,6 +168,7 @@ export function LinkBankDebitModal({
             'Расход с Р/С',
           amount: Math.round((parseFloat(r.amount) || 0) * 100) / 100,
           obligation_id: r.obligationId || null,
+          target_pool: r.targetPool,
         }))
         .filter((it) => it.amount > 0);
 
@@ -394,9 +399,30 @@ export function LinkBankDebitModal({
                         prev.map((r, i) => (i === idx ? { ...r, description: e.target.value } : r)),
                       )
                     }
-                    placeholder="Описание (напр. Налоги ИП)"
-                    className="col-span-4 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    placeholder="Описание (напр. Кубик ДТ / Налоги / Реклама)"
+                    className="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
                   />
+                  <select
+                    value={row.targetPool}
+                    onChange={(e) =>
+                      setSplitRows((prev) =>
+                        prev.map((r, i) =>
+                          i === idx
+                            ? {
+                                ...r,
+                                targetPool: e.target.value as 'none' | 'fuel_cube' | 'fuel_card',
+                              }
+                            : r,
+                        ),
+                      )
+                    }
+                    className="col-span-2 px-1.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50/50 text-[11px] font-bold text-slate-800"
+                    title="Пополнить пул Кубика или ТК без задвоений"
+                  >
+                    <option value="none">🏢 Прямой</option>
+                    <option value="fuel_cube">🛢️ В Кубик</option>
+                    <option value="fuel_card">⛽ На ТК</option>
+                  </select>
                   <select
                     value={row.obligationId}
                     onChange={(e) =>
@@ -406,10 +432,10 @@ export function LinkBankDebitModal({
                         ),
                       )
                     }
-                    className="col-span-2 px-1.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] text-slate-600"
+                    className="col-span-1 px-1 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] text-slate-600"
                     title="Привязать к Календарю платежей"
                   >
-                    <option value="">📅 Нет</option>
+                    <option value="">📅</option>
                     {calendarItems.map((it) => (
                       <option key={it.id} value={it.id}>
                         {it.title}

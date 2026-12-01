@@ -2261,6 +2261,7 @@ export type Database = {
           direction: Database['public']['Enums']['transaction_direction'];
           employee_confirmed: boolean | null;
           from_wallet_id: string | null;
+          fuel_liters: number | null;
           id: string;
           idempotency_key: string;
           lifecycle_status: Database['public']['Enums']['lifecycle_status'];
@@ -2286,6 +2287,7 @@ export type Database = {
           direction: Database['public']['Enums']['transaction_direction'];
           employee_confirmed?: boolean | null;
           from_wallet_id?: string | null;
+          fuel_liters?: number | null;
           id?: string;
           idempotency_key: string;
           lifecycle_status?: Database['public']['Enums']['lifecycle_status'];
@@ -2311,6 +2313,7 @@ export type Database = {
           direction?: Database['public']['Enums']['transaction_direction'];
           employee_confirmed?: boolean | null;
           from_wallet_id?: string | null;
+          fuel_liters?: number | null;
           id?: string;
           idempotency_key?: string;
           lifecycle_status?: Database['public']['Enums']['lifecycle_status'];
@@ -2403,6 +2406,7 @@ export type Database = {
           category_id: string;
           created_at: string | null;
           description: string | null;
+          fuel_liters: number | null;
           id: string;
           idempotency_key: string;
           linked_expense_tx_id: string | null;
@@ -2415,6 +2419,7 @@ export type Database = {
           category_id: string;
           created_at?: string | null;
           description?: string | null;
+          fuel_liters?: number | null;
           id?: string;
           idempotency_key: string;
           linked_expense_tx_id?: string | null;
@@ -2427,6 +2432,7 @@ export type Database = {
           category_id?: string;
           created_at?: string | null;
           description?: string | null;
+          fuel_liters?: number | null;
           id?: string;
           idempotency_key?: string;
           linked_expense_tx_id?: string | null;

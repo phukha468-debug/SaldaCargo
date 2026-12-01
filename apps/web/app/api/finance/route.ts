@@ -1,6 +1,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
 import { NextResponse } from 'next/server';
+import {
+  isBalanceAdjustmentTx,
+  isCompanyCashExpense,
+  isFuelPoolWallet,
+  isInternalMoneyTransfer,
+  resolveOrganizationFinanceIds,
+} from '@saldacargo/domain-service';
 
 const PAYMENT_LABELS: Record<string, string> = {
   cash: 'Нал',
@@ -30,6 +37,7 @@ export async function GET(request: Request) {
     const limit = parseInt(searchParams.get('limit') ?? '50');
 
     const supabase = createAdminClient();
+    const ids = resolveOrganizationFinanceIds();
 
     const month = searchParams.get('month');
     if (month) {
@@ -39,30 +47,27 @@ export async function GET(request: Request) {
       const monthStart = new Date(year, mon - 1, 1).toISOString();
       const monthEnd = new Date(year, mon, 0, 23, 59, 59, 999).toISOString();
 
-      const [expRes, incRes, revenueRes] = await Promise.all([
+      const [expRes, incRes, revenueRes, clientSoRes] = await Promise.all([
         (supabase as any)
           .from('transactions')
           .select(
-            'id, amount, description, created_at, category:transaction_categories(name, code)',
+            'id, amount, direction, description, created_at, category_id, from_wallet_id, to_wallet_id, trip_id, category:transaction_categories(name, code)',
           )
-          .eq('direction', 'expense')
+          .in('direction', ['expense', 'transfer'])
           .eq('lifecycle_status', 'approved')
           .eq('settlement_status', 'completed')
-          .or('from_wallet_id.not.is.null,to_wallet_id.not.is.null')
-          .or('description.is.null,description.neq.Корректировка остатка')
           .gte('created_at', monthStart)
           .lte('created_at', monthEnd)
           .order('created_at', { ascending: false }),
         (supabase as any)
           .from('transactions')
           .select(
-            'id, amount, description, created_at, category:transaction_categories(name, code), counterparty:counterparties(name), to_wallet:wallets!to_wallet_id(name)',
+            'id, amount, direction, description, created_at, category_id, from_wallet_id, to_wallet_id, category:transaction_categories(name, code), counterparty:counterparties(name), to_wallet:wallets!to_wallet_id(name)',
           )
           .eq('direction', 'income')
           .eq('lifecycle_status', 'approved')
           .eq('settlement_status', 'completed')
-          .or('from_wallet_id.not.is.null,to_wallet_id.not.is.null')
-          .or('description.is.null,description.neq.Корректировка остатка')
+          .not('to_wallet_id', 'is', null)
           .gte('created_at', monthStart)
           .lte('created_at', monthEnd)
           .order('created_at', { ascending: false }),
@@ -74,15 +79,45 @@ export async function GET(request: Request) {
           .eq('trips.lifecycle_status', 'approved')
           .gte('trips.started_at', monthStart)
           .lte('trips.started_at', monthEnd),
+        (supabase as any)
+          .from('service_orders')
+          .select(
+            'id, machine_type, lifecycle_status, service_order_works(price_client, status), service_order_parts(client_price, quantity)',
+          )
+          .eq('machine_type', 'client')
+          .eq('lifecycle_status', 'approved')
+          .gte('created_at', monthStart)
+          .lte('created_at', monthEnd),
       ]);
 
+      const cleanExpenses = ((expRes.data ?? []) as any[]).filter((t) =>
+        isCompanyCashExpense(t, ids),
+      );
+      const cleanIncomes = ((incRes.data ?? []) as any[]).filter(
+        (t) =>
+          !isBalanceAdjustmentTx(t.description) &&
+          !isFuelPoolWallet(t.to_wallet_id, ids) &&
+          !isInternalMoneyTransfer(t, ids),
+      );
+
       const orders = (revenueRes.data ?? []) as any[];
-      const revenue = orders.reduce((s: number, o: any) => s + parseFloat(o.amount ?? '0'), 0);
+      let garageRev = 0;
+      for (const so of (clientSoRes.data ?? []) as any[]) {
+        for (const w of so.service_order_works ?? []) {
+          if (w.status !== 'cancelled') garageRev += parseFloat(w.price_client ?? '0') || 0;
+        }
+        for (const p of so.service_order_parts ?? []) {
+          garageRev +=
+            (parseFloat(p.client_price ?? '0') || 0) * (parseFloat(p.quantity ?? '1') || 1);
+        }
+      }
+      const revenue =
+        orders.reduce((s: number, o: any) => s + parseFloat(o.amount ?? '0'), 0) + garageRev;
 
       return NextResponse.json({
         pnl: [],
-        transactions: expRes.data ?? [],
-        income_transactions: incRes.data ?? [],
+        transactions: cleanExpenses,
+        income_transactions: cleanIncomes,
         payrollTotal: '0',
         revenue: revenue.toFixed(2),
         revenue_breakdown: breakdownByPayment(orders),
@@ -116,29 +151,27 @@ export async function GET(request: Request) {
           .eq('trips.lifecycle_status', 'approved')
           .gte('trips.started_at', sixMonthsAgo),
 
-        // Expenses: все approved транзакции с кошельком включая ФОТ (без корректировок остатков)
+        // Expenses: только реальные кассовые расходы компании (без дублей Кубика и ТК!)
         (supabase as any)
           .from('transactions')
-          .select('amount, created_at')
-          .eq('direction', 'expense')
+          .select(
+            'id, amount, direction, description, category_id, from_wallet_id, to_wallet_id, trip_id, created_at, category:transaction_categories(code, name)',
+          )
+          .in('direction', ['expense', 'transfer'])
           .eq('lifecycle_status', 'approved')
           .eq('settlement_status', 'completed')
-          .or('from_wallet_id.not.is.null,to_wallet_id.not.is.null')
-          .or('description.is.null,description.neq.Корректировка остатка')
           .gte('created_at', sixMonthsAgo),
 
-        // Journal: по дате или последние N
+        // Journal: по дате или последние N (без внутренних списаний водителей из Кубика/ТК)
         (() => {
           const date = searchParams.get('date'); // YYYY-MM-DD
           let q = (supabase as any)
             .from('transactions')
             .select(
-              'id, amount, direction, description, created_at, lifecycle_status, category:transaction_categories(name, code)',
+              'id, amount, direction, description, category_id, from_wallet_id, to_wallet_id, trip_id, created_at, lifecycle_status, category:transaction_categories(name, code)',
             )
             .eq('lifecycle_status', 'approved')
             .eq('settlement_status', 'completed')
-            .or('from_wallet_id.not.is.null,to_wallet_id.not.is.null')
-            .or('description.is.null,description.neq.Корректировка остатка')
             .order('created_at', { ascending: false });
           if (direction) q = q.eq('direction', direction);
           if (date) {
@@ -146,7 +179,7 @@ export async function GET(request: Request) {
               .gte('created_at', `${date}T00:00:00.000Z`)
               .lte('created_at', `${date}T23:59:59.999Z`);
           } else {
-            q = q.limit(limit);
+            q = q.limit(limit * 2);
           }
           return q;
         })(),
@@ -154,6 +187,19 @@ export async function GET(request: Request) {
     );
 
     const allOrdersArr = (allOrders ?? []) as any[];
+    const cleanAllExpenseTx = ((allExpenseTx as any[]) ?? []).filter((t) =>
+      isCompanyCashExpense(t, ids),
+    );
+    const cleanJournalTxs = ((transactions as any[]) ?? [])
+      .filter((t) => {
+        if (isBalanceAdjustmentTx(t.description)) return false;
+        if (isFuelPoolWallet(t.from_wallet_id, ids)) return false;
+        if (t.direction === 'income') {
+          return Boolean(t.to_wallet_id) && !isFuelPoolWallet(t.to_wallet_id, ids);
+        }
+        return isCompanyCashExpense(t, ids);
+      })
+      .slice(0, limit);
 
     // Build P&L by month (with revenue breakdown per month)
     const pnl = months.map((m) => {
@@ -164,7 +210,7 @@ export async function GET(request: Request) {
 
       const revenue = monthOrders.reduce((s: number, o: any) => s + parseFloat(o.amount ?? '0'), 0);
 
-      const expenses = ((allExpenseTx as any[]) ?? [])
+      const expenses = cleanAllExpenseTx
         .filter((t: any) => t.created_at >= m.start && t.created_at <= m.end)
         .reduce((s: number, t: any) => s + parseFloat(t.amount ?? '0'), 0);
 
@@ -179,7 +225,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       pnl,
-      transactions: transactions ?? [],
+      transactions: cleanJournalTxs,
       revenue_labels: PAYMENT_LABELS,
     });
   } catch (err: any) {

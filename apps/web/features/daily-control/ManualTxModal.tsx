@@ -33,6 +33,7 @@ export function ManualTxModal({
   const [manualDescription, setManualDescription] = useState('');
   const [manualObligationId, setManualObligationId] = useState('');
   const [manualTripOrderId, setManualTripOrderId] = useState('');
+  const [targetPool, setTargetPool] = useState<'none' | 'fuel_cube' | 'fuel_card'>('none');
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
@@ -76,6 +77,7 @@ export function ManualTxModal({
               manualDescription,
               manualObligationId,
               manualTripOrderId,
+              targetPool: manualType === 'expense' ? targetPool : 'none',
             });
           }}
           className="p-5 space-y-4 text-xs"
@@ -149,6 +151,72 @@ export function ManualTxModal({
               )}
             </select>
           </div>
+
+          {manualType === 'expense' && manualWallet !== 'fuel' && (
+            <div>
+              <label className="block text-[11px] font-black text-slate-500 uppercase tracking-wider mb-1.5">
+                Куда направлены деньги (защита от задвоений топлива)
+              </label>
+              <div className="grid grid-cols-3 gap-1.5 text-[11px] font-black">
+                <button
+                  type="button"
+                  onClick={() => setTargetPool('none')}
+                  className={`py-2 px-2 rounded-xl border transition cursor-pointer ${
+                    targetPool === 'none'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  🏢 Расход / Офис
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTargetPool('fuel_cube');
+                    if (!manualAmount) setManualAmount('60000');
+                    const fuelCat = categories.find(
+                      (c) => c.code === 'FUEL' || c.name.toLowerCase().includes('гсм'),
+                    );
+                    if (fuelCat && !manualCategoryId) setManualCategoryId(fuelCat.id);
+                    if (!manualDescription)
+                      setManualDescription('Покупка ДТ в Кубик (1 000 л × 60 ₽/л)');
+                  }}
+                  className={`py-2 px-2 rounded-xl border transition cursor-pointer ${
+                    targetPool === 'fuel_cube'
+                      ? 'bg-orange-600 text-white border-orange-700'
+                      : 'bg-orange-50/60 text-orange-950 border-orange-300 hover:bg-orange-100'
+                  }`}
+                >
+                  🛢️ В Кубик ДТ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTargetPool('fuel_card');
+                    const fuelCat = categories.find(
+                      (c) => c.code === 'FUEL' || c.name.toLowerCase().includes('гсм'),
+                    );
+                    if (fuelCat && !manualCategoryId) setManualCategoryId(fuelCat.id);
+                    if (!manualDescription) setManualDescription('Пополнение Топливных карт (ТК)');
+                  }}
+                  className={`py-2 px-2 rounded-xl border transition cursor-pointer ${
+                    targetPool === 'fuel_card'
+                      ? 'bg-amber-500 text-white border-amber-600'
+                      : 'bg-amber-50/60 text-amber-950 border-amber-300 hover:bg-amber-100'
+                  }`}
+                >
+                  ⛽ Пополнение ТК
+                </button>
+              </div>
+              {targetPool !== 'none' && (
+                <p className="text-[10px] font-bold text-emerald-700 mt-1">
+                  {targetPool === 'fuel_cube'
+                    ? `✓ В финотчёт спишется 1 раз + в Кубик зачислится ~${Math.round((parseFloat(manualAmount) || 0) / 60)} л (по 60 ₽/л).`
+                    : '✓ В финотчёт спишется 1 раз + пополнится баланс ТК (отчёты водителей по ТК не задвоят кассу).'}
+                </p>
+              )}
+            </div>
+          )}
 
           <div>
             <label className="block text-[11px] font-black text-slate-500 uppercase tracking-wider mb-1.5">

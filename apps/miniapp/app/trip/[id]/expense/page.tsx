@@ -15,7 +15,7 @@ const FUEL_CAT_ID = '62cebf3f-9982-4cc6-904b-48c6169cf5e4';
 
 const schema = z.object({
   amount: z.coerce.number().optional(),
-  payment_method: z.enum(['cube', 'fuel_card', 'cash']),
+  payment_method: z.enum(['cube', 'fuel_card', 'cash', 'driver_personal']),
   liters: z.coerce.number().optional(),
   description: z.string().optional(),
 });
@@ -25,7 +25,8 @@ type FormData = z.infer<typeof schema>;
 const PAYMENT_METHODS = [
   { value: 'cube', label: 'Кубик(база)', icon: '🛢️' },
   { value: 'fuel_card', label: 'ТК(карта)', icon: '⛽' },
-  { value: 'cash', label: 'Наличные', icon: '💵' },
+  { value: 'cash', label: 'Нал(касса)', icon: '💵' },
+  { value: 'driver_personal', label: 'Нал(свои)', icon: '👤' },
 ] as const;
 
 export default function AddFuelExpensePage() {

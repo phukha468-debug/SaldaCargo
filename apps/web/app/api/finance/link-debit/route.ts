@@ -2,10 +2,13 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { DEFAULT_ORGANIZATION_ID, toIdempotencyUuid } from '@saldacargo/shared';
+import { DEFAULT_ORGANIZATION_ID, FINANCIAL_WALLETS, toIdempotencyUuid } from '@saldacargo/shared';
+import { invalidateWalletsCache } from '@saldacargo/domain-service';
 import { invalidateDailyBalanceCache } from '../daily-balance/route';
 
-const BANK_ID = '10000000-0000-0000-0000-000000000001';
+const BANK_ID = FINANCIAL_WALLETS.BANK;
+const FUEL_CARD_ID = FINANCIAL_WALLETS.FUEL_CARD;
+const FUEL_CUBE_ID = FINANCIAL_WALLETS.FUEL_CUBE;
 const DEFAULT_OTHER_EXPENSE_CAT = 'df1022df-4ea6-46fc-b9aa-f3c9eb4e7f30';
 
 const LinkExistingSchema = z.object({
@@ -37,6 +40,7 @@ const CreateAndLinkSchema = z.object({
         description: z.string().min(1),
         amount: z.number().positive(),
         obligation_id: z.string().optional().nullable(),
+        target_pool: z.enum(['none', 'fuel_cube', 'fuel_card']).optional(),
       }),
     )
     .min(1),
@@ -126,6 +130,12 @@ export async function POST(req: Request) {
       for (let i = 0; i < body.items.length; i++) {
         const item = body.items[i]!;
         const idempKey = crypto.randomUUID();
+        const targetPoolWallet =
+          item.target_pool === 'fuel_cube'
+            ? FUEL_CUBE_ID
+            : item.target_pool === 'fuel_card'
+              ? FUEL_CARD_ID
+              : null;
         const { data: tx, error: txErr } = await (supabase.from('transactions') as any)
           .insert({
             organization_id: organizationId,
@@ -133,7 +143,7 @@ export async function POST(req: Request) {
             amount: item.amount.toFixed(2),
             category_id: item.category_id || DEFAULT_OTHER_EXPENSE_CAT,
             from_wallet_id: BANK_ID,
-            to_wallet_id: null,
+            to_wallet_id: targetPoolWallet,
             description: item.description.trim(),
             lifecycle_status: 'approved',
             settlement_status: 'completed',
@@ -189,6 +199,7 @@ export async function POST(req: Request) {
       }
 
       invalidateDailyBalanceCache();
+      invalidateWalletsCache(organizationId);
       return NextResponse.json({
         success: true,
         mode: 'create_and_link',

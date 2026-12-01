@@ -271,11 +271,15 @@ export async function GET(request: Request) {
           (sum: number, o: any) => sum + (parseFloat(o.driver_pay) || 0),
           0,
         );
-        const lPay = activeOrders.reduce(
-          (sum: number, o: any) =>
-            sum + (parseFloat(o.loader_pay) || 0) + (parseFloat(o.loader2_pay) || 0),
-          0,
-        );
+        const lPay = activeOrders.reduce((sum: number, o: any) => {
+          const dyn = Array.isArray(o.loaders_data)
+            ? o.loaders_data.reduce((s: number, l: any) => s + (parseFloat(l?.pay) || 0), 0)
+            : 0;
+          return (
+            sum +
+            (dyn > 0 ? dyn : (parseFloat(o.loader_pay) || 0) + (parseFloat(o.loader2_pay) || 0))
+          );
+        }, 0);
 
         let tripLoadingBilled = 0;
         let tripLoaderProfit = 0;
@@ -291,9 +295,14 @@ export async function GET(request: Request) {
         });
 
         const isFuel = (e: any) =>
+          e.payment_method === 'cube' ||
+          e.payment_method === 'fuel_card' ||
           e.category?.name === 'ГСМ' ||
+          (e.category?.name || '').toLowerCase().includes('топлив') ||
           (e.description || '').toLowerCase().includes('гсм') ||
           (e.description || '').toLowerCase().includes('топливо') ||
+          (e.description || '').toLowerCase().includes('дизел') ||
+          (e.description || '').toLowerCase().includes('кубик') ||
           (e.description || '').toLowerCase().includes('заправ');
 
         const fuel = expenses
@@ -388,11 +397,15 @@ export async function GET(request: Request) {
           (sum: number, o: any) => sum + (parseFloat(o.driver_pay) || 0),
           0,
         );
-        const lPay = activeOrders.reduce(
-          (sum: number, o: any) =>
-            sum + (parseFloat(o.loader_pay) || 0) + (parseFloat(o.loader2_pay) || 0),
-          0,
-        );
+        const lPay = activeOrders.reduce((sum: number, o: any) => {
+          const dyn = Array.isArray(o.loaders_data)
+            ? o.loaders_data.reduce((s: number, l: any) => s + (parseFloat(l?.pay) || 0), 0)
+            : 0;
+          return (
+            sum +
+            (dyn > 0 ? dyn : (parseFloat(o.loader_pay) || 0) + (parseFloat(o.loader2_pay) || 0))
+          );
+        }, 0);
         const fuel = expenses.reduce((sum: number, e: any) => sum + (parseFloat(e.amount) || 0), 0);
         const km =
           t.odometer_end && t.odometer_start && t.odometer_end > t.odometer_start

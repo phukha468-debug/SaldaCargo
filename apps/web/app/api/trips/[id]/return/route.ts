@@ -26,7 +26,13 @@ export const POST = createWebApiHandler<undefined, Record<string, string>, { id:
       .eq('organization_id', auth.organizationId)
       .single();
 
-    // Удаляем транзакции рейса, чтобы избежать дублей при повторном апруве
+    // Отвязываем trip_expenses перед удалением транзакций рейса, чтобы избежать дублей при повторном апруве
+    await supabase
+      .from('trip_expenses')
+      .update({ linked_expense_tx_id: null })
+      .eq('trip_id', id)
+      .eq('organization_id', auth.organizationId);
+
     await Promise.all([
       supabase
         .from('transactions')

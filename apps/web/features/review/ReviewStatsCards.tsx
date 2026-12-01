@@ -17,6 +17,7 @@ export function ReviewStatsCards({
   listTrips,
   listServiceOrders,
   fleetStats,
+  businessOverheadTotal = 0,
   expandedIds,
   setExpandedIds,
   expandedGroups,
@@ -34,6 +35,7 @@ export function ReviewStatsCards({
   listTrips: TripForReview[];
   listServiceOrders: ReviewServiceOrder[];
   fleetStats: FleetAggregationResult;
+  businessOverheadTotal?: number;
   expandedIds: Set<string>;
   setExpandedIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   expandedGroups: Set<string>;
@@ -56,6 +58,10 @@ export function ReviewStatsCards({
     totalFleetLoadingBilled,
     totalFleetLoadingPayroll,
   } = fleetStats;
+
+  const effectiveOverhead = mode === 'history' ? Math.max(0, businessOverheadTotal) : 0;
+  const businessNetProfit = totalFleetNetProfit - effectiveOverhead;
+  const businessActualProfit = totalFleetActualProfit - effectiveOverhead;
 
   return (
     <div className="bg-gradient-to-b from-sky-50/70 via-white to-white border-2 border-sky-200 rounded-2xl shadow-xs overflow-hidden">
@@ -381,6 +387,22 @@ export function ReviewStatsCards({
                     −<Money amount={totalFleetMaintenance.toFixed(2)} />
                   </span>
                 </div>
+                {effectiveOverhead > 0 && (
+                  <>
+                    <span className="text-sky-200">|</span>
+                    <div
+                      className="text-center bg-amber-50 border border-amber-300 rounded-xl py-0.5 px-2.5 cursor-help"
+                      title={`Сопутствующие и постоянные расходы бизнеса вне авто (ФОТ офиса, налоги, реклама, аренда, кредиты, склад з/ч вне ТО): −${Math.round(effectiveOverhead).toLocaleString('ru-RU')} ₽`}
+                    >
+                      <span className="text-[9px] font-bold text-amber-800 uppercase tracking-widest block">
+                        Офис · Налоги · Реклама
+                      </span>
+                      <span className="text-sm sm:text-base font-black text-amber-800">
+                        −<Money amount={effectiveOverhead.toFixed(2)} />
+                      </span>
+                    </div>
+                  </>
+                )}
               </>
             )}
 
@@ -388,19 +410,19 @@ export function ReviewStatsCards({
 
             <div
               className="text-center cursor-help"
-              title={`Чистый итог (начисленный доход рейсов):\nВыручка: ${Math.round(totalFleetRevenue).toLocaleString('ru-RU')} ₽\n− Зарплаты: ${Math.round(totalFleetPayroll).toLocaleString('ru-RU')} ₽\n− Топливо: ${Math.round(totalFleetFuel).toLocaleString('ru-RU')} ₽\n− Ремонты ТО: ${Math.round(totalFleetMaintenance).toLocaleString('ru-RU')} ₽\n= Чистый итог: ${Math.round(totalFleetNetProfit).toLocaleString('ru-RU')} ₽`}
+              title={`Чистый итог бизнеса:\nВыручка автопарка: ${Math.round(totalFleetRevenue).toLocaleString('ru-RU')} ₽\n− Зарплаты рейсов: ${Math.round(totalFleetPayroll).toLocaleString('ru-RU')} ₽\n− Топливо машин: ${Math.round(totalFleetFuel).toLocaleString('ru-RU')} ₽\n− Ремонты ТО: ${Math.round(totalFleetMaintenance).toLocaleString('ru-RU')} ₽${effectiveOverhead > 0 ? `\n− Офис, налоги, реклама, склад: ${Math.round(effectiveOverhead).toLocaleString('ru-RU')} ₽\n(Прибыль только машин до офиса: ${Math.round(totalFleetNetProfit).toLocaleString('ru-RU')} ₽)` : ''}\n= Чистый итог: ${Math.round(businessNetProfit).toLocaleString('ru-RU')} ₽`}
             >
               <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block">
-                Чистый итог
+                {effectiveOverhead > 0 ? 'Итог бизнеса' : 'Чистый итог'}
               </span>
               <span
                 className={cn(
                   'text-base sm:text-lg font-black',
-                  totalFleetNetProfit >= 0 ? 'text-emerald-600' : 'text-rose-600',
+                  businessNetProfit >= 0 ? 'text-emerald-600' : 'text-rose-600',
                 )}
               >
-                {totalFleetNetProfit < 0 ? '−' : ''}
-                <Money amount={Math.abs(totalFleetNetProfit).toFixed(2)} />
+                {businessNetProfit < 0 ? '−' : ''}
+                <Money amount={Math.abs(businessNetProfit).toFixed(2)} />
               </span>
             </div>
 
@@ -409,23 +431,21 @@ export function ReviewStatsCards({
             <div
               className={cn(
                 'text-center rounded-xl py-1 px-3.5 shadow-2xs cursor-help',
-                totalFleetActualProfit >= 0
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-rose-600 text-white',
+                businessActualProfit >= 0 ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white',
               )}
-              title={`Фактическая прибыль («живой» кэш):\n• Собрано по рейсам периода: ${Math.round(totalFleetCollectedRevenue).toLocaleString('ru-RU')} ₽${totalFleetExternalDebtCollected > 0 ? `\n• Погашено долгов прошлых периодов (поступило сейчас): +${Math.round(totalFleetExternalDebtCollected).toLocaleString('ru-RU')} ₽` : ''}\n• В долгах клиентов на конец периода: ${Math.round(totalFleetPendingDebt).toLocaleString('ru-RU')} ₽\n• Все расходы (ЗП + Топливо + ТО): −${Math.round(totalFleetTripCosts + totalFleetMaintenance).toLocaleString('ru-RU')} ₽\n───────────────────────\nФактическая прибыль: ${Math.round(totalFleetActualProfit).toLocaleString('ru-RU')} ₽`}
+              title={`Фактическая чистая прибыль («живой» кэш с учётом офиса):\n• Собрано по рейсам периода: ${Math.round(totalFleetCollectedRevenue).toLocaleString('ru-RU')} ₽${totalFleetExternalDebtCollected > 0 ? `\n• Погашено долгов прошлых периодов: +${Math.round(totalFleetExternalDebtCollected).toLocaleString('ru-RU')} ₽` : ''}\n• В долгах клиентов на конец периода: ${Math.round(totalFleetPendingDebt).toLocaleString('ru-RU')} ₽\n• Расходы машин (ЗП + Топливо + ТО): −${Math.round(totalFleetTripCosts + totalFleetMaintenance).toLocaleString('ru-RU')} ₽${effectiveOverhead > 0 ? `\n• Офис, налоги, реклама, кредиты: −${Math.round(effectiveOverhead).toLocaleString('ru-RU')} ₽` : ''}\n───────────────────────\nФактическая прибыль бизнеса: ${Math.round(businessActualProfit).toLocaleString('ru-RU')} ₽`}
             >
               <span
                 className={cn(
                   'text-[9px] font-bold uppercase tracking-widest block',
-                  totalFleetActualProfit >= 0 ? 'text-emerald-100' : 'text-rose-100',
+                  businessActualProfit >= 0 ? 'text-emerald-100' : 'text-rose-100',
                 )}
               >
                 Факт. прибыль
               </span>
               <span className="text-base sm:text-lg font-black">
-                {totalFleetActualProfit < 0 ? '−' : ''}
-                <Money amount={Math.abs(totalFleetActualProfit).toFixed(2)} />
+                {businessActualProfit < 0 ? '−' : ''}
+                <Money amount={Math.abs(businessActualProfit).toFixed(2)} />
               </span>
             </div>
 

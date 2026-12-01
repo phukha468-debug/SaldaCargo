@@ -2,6 +2,7 @@ import {
   BANK_ID,
   CASH_ID,
   FUEL_CARD_ID,
+  FUEL_CUBE_ID,
   type DailyBalanceData,
   type ExpenseItem,
   type IncomeItem,
@@ -18,12 +19,20 @@ import {
   resolveExpenseCategory,
 } from './utils';
 
+function isFuelPoolId(walletId: string | null | undefined): boolean {
+  return walletId === FUEL_CARD_ID || walletId === FUEL_CUBE_ID;
+}
+
 function txMatchesWallet(tx: RawTx, activeWallet: WalletFilter): boolean {
-  if (activeWallet === 'all') return true;
+  if (activeWallet === 'all') {
+    return !isFuelPoolId(tx.from_wallet_id);
+  }
   if (activeWallet === 'bank') return tx.from_wallet_id === BANK_ID || tx.to_wallet_id === BANK_ID;
   if (activeWallet === 'cash') return tx.from_wallet_id === CASH_ID || tx.to_wallet_id === CASH_ID;
   if (activeWallet === 'fuel_card')
     return tx.from_wallet_id === FUEL_CARD_ID || tx.to_wallet_id === FUEL_CARD_ID;
+  if (activeWallet === 'fuel_cube')
+    return tx.from_wallet_id === FUEL_CUBE_ID || tx.to_wallet_id === FUEL_CUBE_ID;
   return true;
 }
 
@@ -197,9 +206,17 @@ export function buildDailyIncomes({
       });
   }
 
-  const rawIncomeTxs = (data?.transactions ?? []).filter(
-    (t) => t.direction === 'income' && txMatchesWallet(t, activeWallet),
-  );
+  const rawIncomeTxs = (data?.transactions ?? []).filter((t) => {
+    if (activeWallet === 'fuel_card') {
+      return t.to_wallet_id === FUEL_CARD_ID;
+    }
+    if (activeWallet === 'fuel_cube') {
+      return t.to_wallet_id === FUEL_CUBE_ID;
+    }
+    if (t.direction !== 'income') return false;
+    if (isFuelPoolId(t.to_wallet_id)) return false;
+    return txMatchesWallet(t, activeWallet);
+  });
 
   const acquiringTxs: RawTx[] = [];
   rawIncomeTxs.forEach((tx) => {
@@ -210,14 +227,19 @@ export function buildDailyIncomes({
       return;
     }
 
-    if (creditBankOps.length > 0 && tx.to_wallet_id === BANK_ID) {
+    if (
+      activeWallet !== 'fuel_card' &&
+      activeWallet !== 'fuel_cube' &&
+      creditBankOps.length > 0 &&
+      tx.to_wallet_id === BANK_ID
+    ) {
       return;
     }
 
     if (desc.includes('эквайринг') || cat.includes('эквайринг')) {
       acquiringTxs.push(tx);
     } else {
-      let w: 'bank' | 'cash' | 'fuel_card' = 'bank';
+      let w: 'bank' | 'cash' | 'fuel_card' | 'fuel_cube' = 'bank';
       let wName = 'Р/С Банк';
       if (tx.to_wallet_id === CASH_ID) {
         w = 'cash';
@@ -225,6 +247,9 @@ export function buildDailyIncomes({
       } else if (tx.to_wallet_id === FUEL_CARD_ID) {
         w = 'fuel_card';
         wName = 'Топливная карта';
+      } else if (tx.to_wallet_id === FUEL_CUBE_ID) {
+        w = 'fuel_cube';
+        wName = 'Кубик ДТ';
       }
       const txDate = tx.transaction_date || tx.created_at;
       incomeItems.push({
@@ -318,11 +343,30 @@ export function buildDailyExpenses({
   period: PeriodMode;
   selectedDate: string;
 }): ExpenseItem[] {
-  const allExpenseTxs = (data?.transactions ?? []).filter(
-    (t) =>
-      (t.direction === 'expense' || (t.direction === 'transfer' && t.from_wallet_id)) &&
-      txMatchesWallet(t, activeWallet),
-  );
+  const allExpenseTxs = (data?.transactions ?? []).filter((t) => {
+    if (activeWallet === 'fuel_card') {
+      return t.from_wallet_id === FUEL_CARD_ID;
+    }
+    if (activeWallet === 'fuel_cube') {
+      return t.from_wallet_id === FUEL_CUBE_ID;
+    }
+    // Во всех денежных режимах ('all' | 'bank' | 'cash') списания водителей из Кубика и ТК исключаются (0 ₽ дублей!)
+    if (isFuelPoolId(t.from_wallet_id)) return false;
+
+    if (activeWallet === 'all') {
+      // В режиме «Все кошельки» внутренние переводы между Банком и Сейфом не являются расходом компании,
+      // но исторические пополнения ТК/Кубика (transfer из Банка/Сейфа в пул) учитываются как расход 1 раз.
+      const isPoolTopUp = Boolean(t.from_wallet_id && isFuelPoolId(t.to_wallet_id));
+      if (t.direction === 'transfer') return isPoolTopUp;
+      return t.direction === 'expense' && Boolean(t.from_wallet_id);
+    }
+
+    const expectedWalletId = activeWallet === 'cash' ? CASH_ID : BANK_ID;
+    return (
+      (t.direction === 'expense' || t.direction === 'transfer') &&
+      t.from_wallet_id === expectedWalletId
+    );
+  });
 
   // Защита от задвоения сводной ручной операции ФССП
   const rawExpenseTxs = allExpenseTxs.filter((tx, _, arr) => {
@@ -387,12 +431,16 @@ export function buildDailyExpenses({
     ) {
       payrollTxs.push(tx);
     } else if (
-      tx.from_wallet_id === FUEL_CARD_ID &&
-      (desc.includes('гсм') || cat.includes('гсм') || desc.includes('заправ'))
+      (tx.from_wallet_id === FUEL_CARD_ID || tx.from_wallet_id === FUEL_CUBE_ID) &&
+      (desc.includes('гсм') ||
+        cat.includes('гсм') ||
+        desc.includes('заправ') ||
+        desc.includes('кубик') ||
+        desc.includes('топлив'))
     ) {
       fuelTxs.push(tx);
     } else {
-      let w: 'bank' | 'cash' | 'fuel_card' = 'bank';
+      let w: 'bank' | 'cash' | 'fuel_card' | 'fuel_cube' = 'bank';
       let wName = 'Р/С Банк';
       if (tx.from_wallet_id === CASH_ID) {
         w = 'cash';
@@ -400,6 +448,9 @@ export function buildDailyExpenses({
       } else if (tx.from_wallet_id === FUEL_CARD_ID) {
         w = 'fuel_card';
         wName = 'Топливная карта';
+      } else if (tx.from_wallet_id === FUEL_CUBE_ID) {
+        w = 'fuel_cube';
+        wName = 'Кубик ДТ';
       }
 
       const txTime = formatTxTime(txDate, period);
@@ -734,11 +785,12 @@ export function computeWalletSummary(
   const bankWallet = data?.wallets?.bank;
   const cashWallet = data?.wallets?.cash;
   const fuelWallet = data?.wallets?.fuel_card;
+  const cubeWallet = data?.wallets?.fuel_cube;
 
-  let morningTotal =
-    (bankWallet?.morning ?? 0) + (cashWallet?.morning ?? 0) + (fuelWallet?.morning ?? 0);
-  let eveningTotal =
-    (bankWallet?.evening ?? 0) + (cashWallet?.evening ?? 0) + (fuelWallet?.evening ?? 0);
+  // В режиме «Все кошельки» считаем только реальные денежные средства компании (Банк + Сейф),
+  // не прибавляя повторно уже предоплаченные лимиты ТК и Кубика.
+  let morningTotal = (bankWallet?.morning ?? 0) + (cashWallet?.morning ?? 0);
+  let eveningTotal = (bankWallet?.evening ?? 0) + (cashWallet?.evening ?? 0);
 
   if (activeWallet === 'bank') {
     morningTotal = bankWallet?.morning ?? 0;
@@ -749,6 +801,9 @@ export function computeWalletSummary(
   } else if (activeWallet === 'fuel_card') {
     morningTotal = fuelWallet?.morning ?? 0;
     eveningTotal = fuelWallet?.evening ?? 0;
+  } else if (activeWallet === 'fuel_cube') {
+    morningTotal = cubeWallet?.morning ?? 0;
+    eveningTotal = cubeWallet?.evening ?? 0;
   }
 
   return {

@@ -6,6 +6,7 @@ import {
   BANK_ID,
   CASH_ID,
   FUEL_CARD_ID,
+  FUEL_CUBE_ID,
   type CategoryItem,
   type EditingTxState,
   type GaragePartOption,
@@ -126,8 +127,13 @@ export function EditTxModal({
     editingTx.direction !== 'income' &&
     (editingTx.categoryId === '62cebf3f-9982-4cc6-904b-48c6169cf5e4' ||
       editingTx.categoryId === 'b9946a5e-4a33-4ed9-a272-5dee12d4ca93' ||
+      editingTx.toWalletId === FUEL_CUBE_ID ||
+      editingTx.toWalletId === FUEL_CARD_ID ||
+      (editingTx.categoryName || '').toLowerCase().includes('гсм') ||
+      (editingTx.categoryName || '').toLowerCase().includes('топлив') ||
       (editingTx.categoryName || '').toLowerCase().includes('перевод') ||
       (editingTx.description || '').toLowerCase().includes('перевод') ||
+      (editingTx.description || '').toLowerCase().includes('кубик') ||
       (editingTx.description || '').toLowerCase().includes('топливн') ||
       (editingTx.description || '').toLowerCase().includes('пополнение тк') ||
       (editingTx.description || '').toLowerCase().includes('гсм'));
@@ -299,8 +305,23 @@ export function EditTxModal({
                 const newCatId = e.target.value || null;
                 const catObj = categories.find((c) => c.id === newCatId);
                 let toW = editingTx.toWalletId;
-                if (catObj?.code === 'FUEL' || catObj?.code === 'WALLET_TRANSFER') {
-                  toW = FUEL_CARD_ID;
+                const descLow = (editingTx.description || '').toLowerCase();
+                if (catObj?.code === 'WALLET_TRANSFER') {
+                  toW = toW || FUEL_CARD_ID;
+                } else if (
+                  catObj?.code === 'FUEL' ||
+                  (catObj?.name || '').toLowerCase().includes('гсм') ||
+                  (catObj?.name || '').toLowerCase().includes('топлив')
+                ) {
+                  if (descLow.includes('кубик') || Math.abs(editingTx.amount - 60000) < 1) {
+                    toW = FUEL_CUBE_ID;
+                  } else if (
+                    descLow.includes('опти') ||
+                    descLow.includes('топливн') ||
+                    descLow.includes('пополнение тк')
+                  ) {
+                    toW = FUEL_CARD_ID;
+                  }
                 }
                 const isPartsCat = (catObj?.name || '').toLowerCase().includes('запчаст');
                 if (isPartsCat && editingTx.direction !== 'income') {
@@ -365,21 +386,24 @@ export function EditTxModal({
           {showTransferWallet && (
             <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-1.5">
               <label className="text-[10px] font-black uppercase text-amber-900 tracking-wider">
-                🔄 Зачислить на кошелек / карту:
+                ⛽ Пополнить топливный пул / перевести на счёт:
               </label>
               <select
                 value={editingTx.toWalletId || ''}
                 onChange={(e) => setEditingTx({ ...editingTx, toWalletId: e.target.value || null })}
                 className="w-full px-3 py-2 text-xs border border-amber-300 rounded-lg bg-white font-medium focus:outline-none focus:ring-2 focus:ring-amber-500"
               >
-                <option value={BANK_ID}>💳 Расчётный счёт (Банк / Р/С)</option>
-                <option value={CASH_ID}>🔒 Сейф (Наличные)</option>
-                <option value={FUEL_CARD_ID}>⛽ Топливная карта (ГСМ)</option>
-                <option value="">(Не переводить, оставить прямым списанием)</option>
+                <option value="">(Нет — разовый расход без пополнения пула)</option>
+                <option value={FUEL_CUBE_ID}>
+                  🛢️ В Кубик ДТ (База · +{Math.round(editingTx.amount / 60)} л по 60 ₽/л)
+                </option>
+                <option value={FUEL_CARD_ID}>⛽ На Топливную карту (ТК / ОПТИ-24)</option>
+                <option value={BANK_ID}>💳 Перевод на Расчётный счёт (Банк / Р/С)</option>
+                <option value={CASH_ID}>🔒 Перевод в Сейф (Наличные)</option>
               </select>
-              <div className="text-[10px] text-amber-800">
-                💡 При выборе кошелька баланс автоматически пополнится на эту сумму (+
-                {rub(editingTx.amount)}).
+              <div className="text-[10px] text-amber-900">
+                💡 При выборе <b>Кубика ДТ</b> или <b>ТК</b> сумма спишется в финотчёт ровно 1 раз,
+                а последующие заправки водителей уменьшат только пул без задвоений!
               </div>
             </div>
           )}

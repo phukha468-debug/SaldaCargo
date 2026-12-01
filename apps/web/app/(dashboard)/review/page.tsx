@@ -25,6 +25,8 @@ import { GarageOrderEditModal } from '@/features/review/garage-order/GarageOrder
 import { GarageWorkEditModal } from '@/features/review/garage-order/GarageWorkEditModal';
 import { ReviewStatsCards } from '@/features/review/ReviewStatsCards';
 import { VehicleGroupCard } from '@/features/review/VehicleGroupCard';
+import { BusinessOverheadCard } from '@/features/review/BusinessOverheadCard';
+import type { PeriodBusinessReport } from '@saldacargo/domain-service';
 
 const VALID_MODES: Array<'review' | 'active' | 'history'> = ['review', 'active', 'history'];
 
@@ -271,6 +273,20 @@ export default function ReviewPage() {
     },
   });
 
+  const { data: businessReport } = useQuery<PeriodBusinessReport | null>({
+    queryKey: ['business-overhead-report', statsPeriod, periodQueryKey],
+    enabled: mode === 'history',
+    staleTime: 60000,
+    queryFn: async () => {
+      let url = '/api/finance/business-report';
+      if (statsPeriod === 'day') url += `?date=${selectedDate}`;
+      else if (statsPeriod === 'week') url += `?weekStart=${weekStart}&weekEnd=${weekEnd}`;
+      else url += `?month=${monthKey}`;
+      const res = await fetch(url);
+      return res.ok ? res.json() : null;
+    },
+  });
+
   const { data: garageOrders = [], isLoading: isGarageLoading } = useQuery<ReviewServiceOrder[]>({
     queryKey: ['garage-review-orders', mode, statsPeriod, periodQueryKey],
     staleTime: 30000,
@@ -411,6 +427,26 @@ export default function ReviewPage() {
         }),
       },
       'Ошибка возврата',
+    );
+  };
+
+  const handleDeleteServiceWork = (orderId: string, workId: string, workTitle: string) => {
+    if (!confirm(`Удалить работу «${workTitle}»? Сам заказ-наряд и остальные работы сохранятся.`)) {
+      return;
+    }
+    return runAction(
+      orderId,
+      setDeletingId,
+      `/api/garage/orders/${orderId}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'cancel_work',
+          work_id: workId,
+        }),
+      },
+      'Ошибка удаления работы',
     );
   };
 
@@ -628,6 +664,7 @@ export default function ReviewPage() {
         listTrips={listTrips}
         listServiceOrders={listServiceOrders}
         fleetStats={fleetStats}
+        businessOverheadTotal={businessReport?.expenses?.totalReviewBusinessOverhead ?? 0}
         expandedIds={expandedIds}
         setExpandedIds={setExpandedIds}
         expandedGroups={expandedGroups}
@@ -674,6 +711,9 @@ export default function ReviewPage() {
                     handleApproveServiceOrder(order.id, Boolean(order.is_partial_work_review))
                   }
                   onApproveWork={(workId) => handleApproveServiceOrder(order.id, true, workId)}
+                  onDeleteWork={(workId, workTitle) =>
+                    handleDeleteServiceWork(order.id, workId, workTitle)
+                  }
                   onApproveExternal={handleApproveExternalServiceOrder}
                   onReturn={() => handleReturnServiceOrder(order.id)}
                   onDelete={() => handleDeleteServiceOrder(order.id)}
@@ -719,6 +759,14 @@ export default function ReviewPage() {
                   ✕ Сбросить поиск
                 </button>
               </div>
+            )}
+
+            {mode === 'history' && !searchTripNumber && businessReport && (
+              <BusinessOverheadCard
+                groups={businessReport.expenses.reviewOverheadGroups}
+                totalOverhead={businessReport.expenses.totalReviewBusinessOverhead}
+                fuelBalance={businessReport.fuelBalance}
+              />
             )}
 
             {fleetStats.combinedAssetGroups.length === 0 ? (

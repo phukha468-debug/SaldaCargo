@@ -134,8 +134,11 @@ export interface CalcTripOrderInput {
 
 export interface CalcTripExpenseInput {
   amount?: string | number | null;
-  category?: { name?: string | null } | string | null;
-  expense_category?: { name?: string | null } | null;
+  payment_method?: string | null;
+  description?: string | null;
+  category_id?: string | null;
+  category?: { name?: string | null; code?: string | null } | string | null;
+  expense_category?: { name?: string | null; code?: string | null } | null;
 }
 
 export interface CalcTripInput<
@@ -214,14 +217,13 @@ export function calcTrip<
     (s, o) => s + (parseFloat(String(o.driver_pay || '0')) || 0),
     0,
   );
-  const loaderPay = activeOrders.reduce(
+  const legacyLoaderPay = activeOrders.reduce(
     (s, o) =>
       s +
       (parseFloat(String(o.loader_pay || '0')) || 0) +
       (parseFloat(String(o.loader2_pay || '0')) || 0),
     0,
   );
-  const totalPayroll = driverPay + loaderPay;
 
   let loaderProfit = 0;
   let driverLoaderPay = 0;
@@ -235,6 +237,9 @@ export function calcTrip<
     thirdPartyLoaderPay += m.thirdPartyPay;
     loadingBilled += m.loadersPool;
   }
+
+  const loaderPay = Math.max(legacyLoaderPay, thirdPartyLoaderPay);
+  const totalPayroll = driverPay + loaderPay;
 
   const driverCarPay = Math.max(0, driverPay - driverLoaderPay);
   const totalLoadingPayroll = thirdPartyLoaderPay + driverLoaderPay;
@@ -256,9 +261,14 @@ export function calcTrip<
 
   const fuelExpense = expenses
     .filter((e) => {
+      if (e.payment_method === 'cube' || e.payment_method === 'fuel_card') return true;
+      if (e.category_id === '62cebf3f-9982-4cc6-904b-48c6169cf5e4') return true;
       const cat = e.category;
       const name = (typeof cat === 'string' ? cat : cat?.name) || e.expense_category?.name || '';
-      return String(name).toUpperCase() === 'ГСМ';
+      const code =
+        (typeof cat === 'object' && cat ? cat.code : '') || e.expense_category?.code || '';
+      const combined = `${name} ${code} ${e.description || ''}`;
+      return /гсм|топлив|fuel|дизел|бензин|кубик|заправ/i.test(combined);
     })
     .reduce((s, e) => s + (parseFloat(String(e.amount || '0')) || 0), 0);
   const totalExpenses = expenses.reduce(

@@ -9,6 +9,8 @@ import { createWebApiHandler } from '@/lib/api';
 const BANK_ID = '10000000-0000-0000-0000-000000000001';
 const CASH_ID = '10000000-0000-0000-0000-000000000002';
 const FUEL_CARD_ID = '10000000-0000-0000-0000-000000000004';
+const FUEL_CUBE_ID = '10000000-0000-0000-0000-000000000006';
+const CUBE_PRICE_PER_LITER = 60;
 const CASH_COLLECT_CAT = '72f677d4-84af-4d0d-a845-a1b63c7ae607';
 
 export const dynamic = 'force-dynamic';
@@ -307,6 +309,8 @@ export async function GET(request: Request) {
       { data: priorCashOut },
       { data: priorFuelIn },
       { data: priorFuelOut },
+      { data: priorCubeIn },
+      { data: priorCubeOut },
     ] = await Promise.all([
       (supabase.from('trip_orders') as any)
         .select('amount')
@@ -335,6 +339,20 @@ export async function GET(request: Request) {
       priorCashOutQuery,
       priorFuelInQuery,
       priorFuelOutQuery,
+
+      (supabase.from('transactions') as any)
+        .select('amount')
+        .eq('to_wallet_id', FUEL_CUBE_ID)
+        .eq('lifecycle_status', 'approved')
+        .eq('settlement_status', 'completed')
+        .lt('created_at', rangeStart),
+
+      (supabase.from('transactions') as any)
+        .select('amount')
+        .eq('from_wallet_id', FUEL_CUBE_ID)
+        .eq('lifecycle_status', 'approved')
+        .eq('settlement_status', 'completed')
+        .lt('created_at', rangeStart),
     ]);
 
     const sumArr = (arr: any[]) => (arr ?? []).reduce((s, r) => s + parseFloat(r.amount ?? '0'), 0);
@@ -362,6 +380,7 @@ export async function GET(request: Request) {
       0,
       (priorAudit ? baseAuditFuel : 0) + sumArr(priorFuelIn ?? []) - sumArr(priorFuelOut ?? []),
     );
+    const morningCube = Math.max(0, sumArr(priorCubeIn ?? []) - sumArr(priorCubeOut ?? []));
 
     // 4. Compute day's movements per wallet
     // Дедупликация: исключаем сводные дубликаты ручных операций (например общая запись ФССП,
@@ -407,6 +426,8 @@ export async function GET(request: Request) {
 
     let fuelDayIn = 0;
     let fuelDayOut = 0;
+    let cubeDayIn = 0;
+    let cubeDayOut = 0;
 
     for (const tx of filteredDayTxs) {
       const amt = parseFloat(tx.amount ?? '0');
@@ -415,19 +436,27 @@ export async function GET(request: Request) {
         else if (tx.to_wallet_id === CASH_ID && tx.category_id !== CASH_COLLECT_CAT)
           cashDayIn += amt;
         else if (tx.to_wallet_id === FUEL_CARD_ID) fuelDayIn += amt;
+        else if (tx.to_wallet_id === FUEL_CUBE_ID) cubeDayIn += amt;
       } else if (tx.direction === 'expense') {
         if (tx.from_wallet_id === BANK_ID) bankDayOut += amt;
         else if (tx.from_wallet_id === CASH_ID) cashDayOut += amt;
         else if (tx.from_wallet_id === FUEL_CARD_ID) fuelDayOut += amt;
+        else if (tx.from_wallet_id === FUEL_CUBE_ID) cubeDayOut += amt;
+
+        // Покупка Кубика или вывод средств на ТК через expense с to_wallet_id пополняет пул!
+        if (tx.to_wallet_id === FUEL_CARD_ID) fuelDayIn += amt;
+        else if (tx.to_wallet_id === FUEL_CUBE_ID) cubeDayIn += amt;
       } else if (tx.direction === 'transfer') {
         if (tx.from_wallet_id === BANK_ID) bankDayOut += amt;
         else if (tx.from_wallet_id === CASH_ID) cashDayOut += amt;
         else if (tx.from_wallet_id === FUEL_CARD_ID) fuelDayOut += amt;
+        else if (tx.from_wallet_id === FUEL_CUBE_ID) cubeDayOut += amt;
 
         if (tx.to_wallet_id === BANK_ID) bankDayIn += amt;
         else if (tx.to_wallet_id === CASH_ID && tx.category_id !== CASH_COLLECT_CAT)
           cashDayIn += amt;
         else if (tx.to_wallet_id === FUEL_CARD_ID) fuelDayIn += amt;
+        else if (tx.to_wallet_id === FUEL_CUBE_ID) cubeDayIn += amt;
       }
     }
 
@@ -464,7 +493,10 @@ export async function GET(request: Request) {
       actualEveningCash = Number(auditRow.safe_cash_actual);
     }
 
-    let actualMorningFuel = Math.max(0, morningFuel);
+    const actualMorningFuel = Math.max(0, morningFuel);
+    const actualMorningCube = Math.max(0, morningCube);
+    const actualEveningCube = Math.max(0, morningCube + cubeDayIn - cubeDayOut);
+    const cubeLiters = Math.round(actualEveningCube / CUBE_PRICE_PER_LITER);
     let actualEveningFuel = Math.max(0, morningFuel + fuelDayIn - fuelDayOut);
 
     if (
@@ -546,6 +578,16 @@ export async function GET(request: Request) {
           inflow: fuelDayIn,
           outflow: fuelDayOut,
           evening: actualEveningFuel,
+        },
+        fuel_cube: {
+          id: FUEL_CUBE_ID,
+          name: 'Кубик ДТ (База)',
+          morning: actualMorningCube,
+          inflow: cubeDayIn,
+          outflow: cubeDayOut,
+          evening: actualEveningCube,
+          liters: cubeLiters,
+          price_per_liter: CUBE_PRICE_PER_LITER,
         },
       },
       audit: auditRow || null,

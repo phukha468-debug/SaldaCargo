@@ -50,6 +50,7 @@ export function DailyControlHeader({
   const bankWallet = data?.wallets?.bank;
   const cashWallet = data?.wallets?.cash;
   const fuelWallet = data?.wallets?.fuel_card;
+  const cubeWallet = data?.wallets?.fuel_cube;
 
   const monthStrip = useMemo(() => {
     const now = new Date();
@@ -294,7 +295,7 @@ export function DailyControlHeader({
               : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300'
           }`}
         >
-          🌐 Все 3 кошелька
+          🌐 Все кошельки (Касса)
         </button>
 
         <button
@@ -348,7 +349,7 @@ export function DailyControlHeader({
           }`}
         >
           <span>⛽</span>
-          <span>ТОПЛИВНАЯ КАРТА</span>
+          <span>ТК (КАРТА)</span>
           <span
             className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
               activeWallet === 'fuel_card'
@@ -357,6 +358,27 @@ export function DailyControlHeader({
             }`}
           >
             {rub(Math.max(0, fuelWallet?.evening ?? 0))}
+          </span>
+        </button>
+
+        <button
+          onClick={() => onChangeWallet('fuel_cube')}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black transition cursor-pointer border ${
+            activeWallet === 'fuel_cube'
+              ? 'bg-orange-600 text-white border-orange-700 shadow-2xs'
+              : 'bg-white text-slate-700 hover:bg-orange-50 hover:text-orange-950 border-slate-300'
+          }`}
+        >
+          <span>🛢️</span>
+          <span>КУБИК ДТ</span>
+          <span
+            className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
+              activeWallet === 'fuel_cube'
+                ? 'bg-orange-800 text-white'
+                : 'bg-orange-50 text-orange-900 border border-orange-200'
+            }`}
+          >
+            {cubeWallet?.liters ?? 0} л · {rub(Math.max(0, cubeWallet?.evening ?? 0))}
           </span>
         </button>
       </div>
@@ -368,12 +390,20 @@ export function DailyControlHeader({
               ? 'bg-sky-50 border-sky-300 text-sky-900'
               : activeWallet === 'cash'
                 ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                : 'bg-amber-50 border-amber-300 text-amber-900'
+                : activeWallet === 'fuel_cube'
+                  ? 'bg-orange-50 border-orange-300 text-orange-950'
+                  : 'bg-amber-50 border-amber-300 text-amber-900'
           }`}
         >
           <div className="flex items-center gap-2">
             <span className="text-base">
-              {activeWallet === 'bank' ? '🏦' : activeWallet === 'cash' ? '🔒' : '⛽'}
+              {activeWallet === 'bank'
+                ? '🏦'
+                : activeWallet === 'cash'
+                  ? '🔒'
+                  : activeWallet === 'fuel_cube'
+                    ? '🛢️'
+                    : '⛽'}
             </span>
             <span>
               АКТИВНЫЙ ФИЛЬТР:{' '}
@@ -382,9 +412,10 @@ export function DailyControlHeader({
                   ? 'Расчётный счёт банка'
                   : activeWallet === 'cash'
                     ? 'Сейф (Наличные)'
-                    : 'Топливная карта (ГСМ)'}
-              </strong>{' '}
-              — таблица ниже показывает движение только по этой статье.
+                    : activeWallet === 'fuel_cube'
+                      ? 'Пул Кубика ДТ (Натуральный учёт по 60 ₽/л — списания водителей не двоят кассу)'
+                      : 'Пул Топливных карт ТК (списания водителей не двоят кассу)'}
+              </strong>
             </span>
           </div>
           <button
@@ -407,7 +438,7 @@ export function DailyControlHeader({
             {rub(morningTotal)}
           </div>
           <div className="text-[10px] text-slate-500 mt-0.5">
-            {activeWallet === 'all' ? 'Банк + Сейф + Топливо' : 'По выбранной статье'}
+            {activeWallet === 'all' ? 'Живые деньги: Банк + Сейф' : 'По выбранной статье'}
           </div>
         </div>
 

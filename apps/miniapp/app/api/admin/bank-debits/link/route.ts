@@ -37,6 +37,7 @@ const CreateAndLinkSchema = z.object({
         category_id: z.string().uuid().optional().nullable(),
         description: z.string().min(1),
         amount: z.number().positive(),
+        target_pool: z.enum(['none', 'fuel_cube', 'fuel_card']).optional(),
       }),
     )
     .min(1),
@@ -116,6 +117,12 @@ export const POST = createMiniappApiHandler(
       for (let i = 0; i < body.items.length; i++) {
         const item = body.items[i]!;
         const idempKey = crypto.randomUUID();
+        const targetPoolWallet =
+          item.target_pool === 'fuel_cube'
+            ? financeIds.fuelCubeId
+            : item.target_pool === 'fuel_card'
+              ? financeIds.fuelCardId
+              : null;
         const { data: tx, error: txErr } = await (supabase.from('transactions') as any)
           .insert({
             organization_id: organizationId,
@@ -123,7 +130,7 @@ export const POST = createMiniappApiHandler(
             amount: item.amount.toFixed(2),
             category_id: item.category_id || DEFAULT_OTHER_EXPENSE_CAT,
             from_wallet_id: bankWalletId,
-            to_wallet_id: null,
+            to_wallet_id: targetPoolWallet,
             description: item.description.trim(),
             lifecycle_status: 'approved',
             settlement_status: 'completed',

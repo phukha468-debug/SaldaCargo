@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getOrderEffectiveDate } from '@saldacargo/shared';
+import { aggregateCompanyCashExpenses } from '@saldacargo/domain-service';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -49,17 +50,18 @@ export async function GET(request: Request) {
 
     const supabase = createAdminClient();
 
-    // 1. Fetch Trips in range
+    // 1. Fetch Approved Trips in range (exclude cancelled/draft)
     const { data: trips, error: tripsErr } = await supabase
       .from('trips')
       .select(
         `
         id, trip_number, started_at, ended_at, status, lifecycle_status,
         asset:assets(id, short_name, reg_number),
-        trip_orders(id, amount, driver_pay, loader_pay, loader2_pay, payment_method, lifecycle_status),
-        trip_expenses(id, amount, category_id, category:transaction_categories(id, name, code))
+        trip_orders(id, amount, driver_pay, loader_pay, loader2_pay, loaders_data, payment_method, lifecycle_status),
+        trip_expenses(id, amount, payment_method, description, category_id, category:transaction_categories(id, name, code))
       `,
       )
+      .eq('lifecycle_status', 'approved')
       .gte('started_at', startIso)
       .lte('started_at', endIso)
       .order('started_at', { ascending: false });
@@ -122,7 +124,13 @@ export async function GET(request: Request) {
         }
 
         const dPay = parseFloat(o.driver_pay || '0');
-        const lPay = parseFloat(o.loader_pay || '0') + parseFloat(o.loader2_pay || '0');
+        const dynLoaderPay = Array.isArray(o.loaders_data)
+          ? o.loaders_data.reduce((s: number, l: any) => s + (parseFloat(l?.pay || '0') || 0), 0)
+          : 0;
+        const lPay =
+          dynLoaderPay > 0
+            ? dynLoaderPay
+            : parseFloat(o.loader_pay || '0') + parseFloat(o.loader2_pay || '0');
         tPay += dPay + lPay;
         tripDriverPay += dPay;
         tripLoaderPay += lPay;
@@ -133,7 +141,18 @@ export async function GET(request: Request) {
         const cat = Array.isArray(e.category) ? e.category[0] : e.category;
         const catCode = (cat as any)?.code;
         const catName = (cat as any)?.name;
-        if (catCode === 'FUEL' || catName === 'ГСМ' || catName?.toLowerCase().includes('топлив')) {
+        const pm = (e as any).payment_method;
+        const desc = ((e as any).description || '').toLowerCase();
+        if (
+          pm === 'cube' ||
+          pm === 'fuel_card' ||
+          catCode === 'FUEL' ||
+          catName === 'ГСМ' ||
+          catName?.toLowerCase().includes('топлив') ||
+          desc.includes('кубик') ||
+          desc.includes('заправ') ||
+          desc.includes('дизел')
+        ) {
           tFuel += amt;
         } else {
           tExp += amt;
@@ -165,17 +184,18 @@ export async function GET(request: Request) {
       vehicleMap[vId].profit += tRev - (tPay + tFuel + tExp);
     }
 
-    // 2. Fetch Garage Service Orders in range (filtered by effective date: payment date or completion date)
+    // 2. Fetch Approved Garage Service Orders in range
     const { data: serviceOrders } = await supabase
       .from('service_orders')
       .select(
         `
-        id, order_number, created_at, updated_at, admin_note, mechanic_note,
+        id, order_number, machine_type, lifecycle_status, created_at, updated_at, admin_note, mechanic_note,
         service_order_works(price_client, wage_amount, status),
         service_order_parts(client_price, unit_price, quantity, status),
         transactions(id, direction, amount, transaction_date, created_at)
       `,
       )
+      .eq('lifecycle_status', 'approved')
       .or(
         `and(created_at.gte.${startIso},created_at.lte.${endIso}),and(updated_at.gte.${startIso},updated_at.lte.${endIso})`,
       );
@@ -187,51 +207,48 @@ export async function GET(request: Request) {
     for (const so of serviceOrders || []) {
       const effDate = getOrderEffectiveDate(so as any);
       if (effDate < startIso || effDate > endIso) continue;
+      const isClient = (so as any).machine_type === 'client';
 
       for (const w of so.service_order_works || []) {
-        garageRev += parseFloat(w.price_client || '0');
+        if ((w as any).status === 'cancelled') continue;
+        if (isClient) garageRev += parseFloat(w.price_client || '0');
         garageMechanicPay += parseFloat(w.wage_amount || '0');
       }
       for (const p of so.service_order_parts || []) {
         const qty = parseFloat(p.quantity || '1');
-        garageRev += parseFloat(p.client_price || '0') * qty;
+        if (isClient) garageRev += parseFloat(p.client_price || '0') * qty;
         garagePartsCost += parseFloat(p.unit_price || '0') * qty;
       }
     }
 
-    // 3. Standalone Operational Transactions (excluding wage payouts and transfers which are already counted via trips)
+    // 3. Сопутствующие расходы бизнеса вне авто через единый движок (без дублей Кубика, ТК, авансов и списанных в ТО запчастей)
     const { data: generalExpenses } = await supabase
       .from('transactions')
       .select(
         `
-        id, amount, direction, description, created_at,
-        category:transaction_categories(code, name)
+        id, amount, direction, description, category_id,
+        from_wallet_id, to_wallet_id, trip_id, service_order_id, related_user_id,
+        lifecycle_status, settlement_status, transaction_date, created_at,
+        category:transaction_categories(id, code, name),
+        related_user:users!transactions_related_user_id_fkey(id, name, roles)
       `,
       )
-      .eq('direction', 'expense')
-      .gte('created_at', startIso)
-      .lte('created_at', endIso);
+      .in('direction', ['expense', 'transfer'])
+      .eq('lifecycle_status', 'approved')
+      .eq('settlement_status', 'completed')
+      .gte('transaction_date', startIso)
+      .lte('transaction_date', endIso);
 
-    let generalOpExpenses = 0;
-    for (const tx of generalExpenses || []) {
-      const desc = (tx.description || '').toLowerCase();
-      const cat = Array.isArray(tx.category) ? tx.category[0] : tx.category;
-      const catCode = (cat as any)?.code || '';
-      const catName = ((cat as any)?.name || '').toLowerCase();
+    const normalizedTxs = ((generalExpenses || []) as any[]).map((tx) => ({
+      ...tx,
+      category: Array.isArray(tx.category) ? tx.category[0] : tx.category,
+      related_user: Array.isArray(tx.related_user) ? tx.related_user[0] : tx.related_user,
+    }));
 
-      // Skip internal transfers, loan repayments, and direct wage payouts (already tracked in trip payroll)
-      if (
-        catCode === 'TRANSFER' ||
-        catCode === 'LOAN_REPAYMENT' ||
-        desc.includes('выплата зарплаты') ||
-        desc.includes('зп:') ||
-        desc.includes('долг механику') ||
-        catName.includes('зарплата')
-      ) {
-        continue;
-      }
-      generalOpExpenses += parseFloat(tx.amount || '0');
-    }
+    const aggregatedExpenses = aggregateCompanyCashExpenses(normalizedTxs, {
+      allocatedServiceOrderPartsAndExternalRub: garagePartsCost,
+    });
+    const generalOpExpenses = aggregatedExpenses.totalReviewBusinessOverhead;
 
     // Aggregated Numbers
     const totalIncome = tripRevenue + garageRev;
