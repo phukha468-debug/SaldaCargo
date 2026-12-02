@@ -763,6 +763,54 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       return NextResponse.json({ ok: true, action: 'work_edited', id: targetId, work_id: workId });
     }
 
+    if (body.action === 'cancel_work') {
+      const workId = typeof body.work_id === 'string' ? body.work_id.trim() : '';
+      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!workId || !uuidRegex.test(workId)) {
+        return NextResponse.json({ error: 'Некорректный work_id' }, { status: 400 });
+      }
+
+      const { data: existingWork, error: findErr } = await (
+        supabase.from('service_order_works') as any
+      )
+        .select('id, notes')
+        .eq('id', workId)
+        .eq('service_order_id', targetId)
+        .eq('organization_id', organizationId)
+        .maybeSingle();
+
+      if (findErr) throw findErr;
+      if (!existingWork) {
+        return NextResponse.json(
+          { error: 'Работа не найдена в этом заказ-наряде' },
+          { status: 404 },
+        );
+      }
+
+      const cleanedNotes = String(existingWork.notes || '')
+        .replace(/\[pending_review\]/g, '')
+        .trim();
+
+      const { error: cancelErr } = await (supabase.from('service_order_works') as any)
+        .update({
+          status: 'cancelled',
+          notes: cleanedNotes || null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', workId)
+        .eq('service_order_id', targetId)
+        .eq('organization_id', organizationId);
+
+      if (cancelErr) throw cancelErr;
+
+      return NextResponse.json({
+        ok: true,
+        action: 'work_cancelled',
+        id: targetId,
+        work_id: workId,
+      });
+    }
+
     if (body.action === 'approve_works') {
       // Оценка работ в открытом наряде: фиксируем [reviewed], ЗП начислится разом при закрытии/выдаче машины
       const targetWorkId = typeof body.work_id === 'string' ? body.work_id : '';

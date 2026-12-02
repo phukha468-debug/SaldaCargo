@@ -390,4 +390,89 @@ describe('orderTripSync', () => {
     await backfillStrictDocOrders(supabase, { organizationId: ORG_ID, force: true });
     expect(tripOrdersQueries).toBe(2);
   });
+
+  it('matches autopilot order without client_id on same trip instead of creating a duplicate (case 1096)', async () => {
+    const insertedPayloads: any[] = [];
+    const updatedPayloads: any[] = [];
+    const CP_GEOSTROY = '83db41b2-c050-4013-a878-bda2ab5c226e';
+
+    const tripData = {
+      id: TRIP_ID,
+      organization_id: ORG_ID,
+      trip_number: 1096,
+      lifecycle_status: 'approved',
+      started_at: '2026-11-26T05:03:27Z',
+      asset_id: 'asset-096',
+      driver_id: 'driver-096',
+      trip_orders: [
+        {
+          id: 'to-1096',
+          counterparty_id: CP_GEOSTROY,
+          amount: '55000.00',
+          payment_method: 'bank_invoice',
+          settlement_status: 'pending',
+          lifecycle_status: 'approved',
+          description: 'Маршрут: Реж-Карпинск-Ис | Дата: 26.11.2026',
+          invoice_number: null,
+          invoice_date: null,
+          counterparty: {
+            id: CP_GEOSTROY,
+            name: 'ООО "Геостройиндустрия"',
+            is_legal_entity: true,
+          },
+        },
+      ],
+    };
+
+    const existingOrders = [
+      {
+        id: 'ord-autopilot-1096',
+        base_doc_name: '⚠️ ВЫЕЗД БЕЗ ЗАЯВКИ',
+        status: 'pending_review',
+        client_id: null,
+        loading_org_name: null,
+        active_trip_id: TRIP_ID,
+        price_without_vat: null,
+        raw_parser_payload: {
+          autopilot_v2: true,
+          detected_route_summary: 'г. Реж ➔ г. Карпинск ➔ Рудничный ➔ Маломальский',
+        },
+      },
+    ];
+
+    const supabase = {
+      from: vi.fn((table: string) => {
+        if (table === 'trips') {
+          return makeQueryMock({ data: tripData, error: null });
+        }
+        if (table === 'orders') {
+          return {
+            select: vi.fn(() => makeQueryMock({ data: existingOrders, error: null })),
+            update: vi.fn((payload: any) => {
+              updatedPayloads.push(payload);
+              return makeQueryMock({ data: null, error: null });
+            }),
+            insert: vi.fn((payload: any) => {
+              insertedPayloads.push(payload);
+              return makeQueryMock({ data: { id: 'should-not-create' }, error: null });
+            }),
+          };
+        }
+        throw new Error(`Unexpected table: ${table}`);
+      }),
+    };
+
+    const res = await syncStrictOrdersForTrip(supabase, TRIP_ID);
+
+    expect(res).toEqual({ created: 0, updated: 1, cancelled: 0 });
+    expect(insertedPayloads).toHaveLength(0);
+    expect(updatedPayloads).toHaveLength(1);
+    expect(updatedPayloads[0].status).toBe('docs_collection');
+    expect(updatedPayloads[0].client_id).toBe(CP_GEOSTROY);
+    expect(updatedPayloads[0].price_without_vat).toBe(55000);
+    expect(updatedPayloads[0].raw_parser_payload.trip_order_id).toBe('to-1096');
+    expect(updatedPayloads[0].raw_parser_payload.detected_route_summary).toBe(
+      'г. Реж ➔ г. Карпинск ➔ Рудничный ➔ Маломальский',
+    );
+  });
 });

@@ -14,6 +14,7 @@ export function GarageOrderRow({
   onEditWork,
   onApprove,
   onApproveWork,
+  onDeleteWork,
   onReturn,
   onDelete,
   onApproveExternal,
@@ -27,6 +28,7 @@ export function GarageOrderRow({
   onEditWork?: (work: ReviewServiceOrderWork) => void;
   onApprove: () => void;
   onApproveWork?: (workId: string) => void;
+  onDeleteWork?: (workId: string, workTitle: string) => void;
   onReturn: () => void;
   onDelete: () => void;
   onApproveExternal?: (
@@ -166,6 +168,17 @@ export function GarageOrderRow({
                 ЗП {Math.round(wPay).toLocaleString('ru-RU')} ₽
               </span>
               <div className="flex items-center gap-1.5 shrink-0">
+                {onDeleteWork && (
+                  <button
+                    type="button"
+                    onClick={() => onDeleteWork(w.id, workTitle)}
+                    disabled={deleting || approving}
+                    title="Удалить только эту работу (наряд сохранится)"
+                    className="px-2 py-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-bold text-rose-600 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                  >
+                    🗑️
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => (onEditWork ? onEditWork(w) : onEdit())}

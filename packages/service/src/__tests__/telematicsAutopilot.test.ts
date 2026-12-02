@@ -640,6 +640,146 @@ describe('processVehicleSnapshot — concurrency lock & manual driver_pay invari
     expect(tripOrderUpserts[0]?.driver_pay).toBe('0.00');
   });
 
+  it('8b. CLOSE_TRIP_TO_REVIEW: дописывает обратное плечо на базу в [ROUTE_LEGS], чтобы сумма км совпадала с общим пробегом (case 1096)', async () => {
+    const tripUpdates: Array<Record<string, unknown>> = [];
+
+    const mockSupabase = {
+      from: (table: string) => {
+        if (table === 'orders') {
+          return {
+            update: () => ({
+              eq: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    select: () => ({
+                      maybeSingle: async () => ({
+                        data: {
+                          id: 'ord-1096',
+                          client_id: 'client-1',
+                          price_without_vat: 55000,
+                          routes_json: [
+                            {
+                              stop_key: 's1',
+                              type: 'loading',
+                              geofence_id: 'rezh',
+                              name: 'г. Реж',
+                              city: 'Реж',
+                              raw_address: 'с. Першино',
+                              lat: 57.424,
+                              lon: 61.472,
+                              arrived_at: '2026-11-26T09:08:46.000Z',
+                              departed_at: '2026-11-26T11:22:36.000Z',
+                              duration_min: 117,
+                              odometer_km: 468_765,
+                              is_known: true,
+                              had_signal_gap: false,
+                            },
+                            {
+                              stop_key: 's2',
+                              type: 'unloading',
+                              geofence_id: null,
+                              name: 'Маломальский',
+                              city: 'Маломальский',
+                              raw_address: 'Маломальский',
+                              lat: 58.759,
+                              lon: 59.874,
+                              arrived_at: '2026-11-27T09:22:03.000Z',
+                              departed_at: '2026-11-27T09:54:33.000Z',
+                              duration_min: 33,
+                              odometer_km: 469_370,
+                              is_known: false,
+                              had_signal_gap: false,
+                            },
+                          ],
+                          raw_parser_payload: {},
+                        },
+                        error: null,
+                      }),
+                    }),
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'trips') {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: {
+                      id: 'trip-1096',
+                      started_at: '2026-11-26T05:03:27Z',
+                      odometer_start: 468_596,
+                      admin_note: null,
+                      driver_note: '⚡ Автовыезд\n(Автопилот v2)',
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+            update: (payload: Record<string, unknown>) => {
+              tripUpdates.push(payload);
+              return { eq: () => ({ eq: async () => ({ error: null }) }) };
+            },
+          };
+        }
+        if (table === 'trip_expenses') {
+          return { upsert: async () => ({ error: null }) };
+        }
+        if (table === 'trip_orders') {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  neq: () => ({
+                    limit: () => ({
+                      maybeSingle: async () => ({ data: null, error: null }),
+                    }),
+                  }),
+                }),
+              }),
+            }),
+            upsert: async () => ({ error: null }),
+          };
+        }
+        if (table === 'assets') {
+          return { update: () => ({ eq: () => ({ eq: async () => ({ error: null }) }) }) };
+        }
+        throw new Error(`Unexpected table: ${table}`);
+      },
+    } as unknown as SupabaseClient;
+
+    await executeAutopilotCommand(
+      {
+        supabase: mockSupabase,
+        organizationId: '00000000-0000-4000-8000-000000000001',
+        assetId: 'asset-096',
+        assignedDriverId: 'drv-096',
+        currentOdometerKm: 469_530,
+        orgSettings: OrganizationSettingsSchema.parse({
+          ...DEFAULT_ORGANIZATION_SETTINGS,
+          telematics: TENANT1_TELEMATICS,
+        }),
+      },
+      {
+        type: 'CLOSE_TRIP_TO_REVIEW',
+        orderId: 'ord-1096',
+        tripId: 'trip-1096',
+        arrivalTimeIso: '2026-11-27T12:53:41Z',
+        odometerKm: 469_530,
+        reason: 'normal_arrival',
+      },
+    );
+
+    const driverNote = String(tripUpdates[0]?.driver_note ?? '');
+    expect(driverNote).toContain('Маломальский ➔ Верхняя Салда');
+    expect(driverNote).toContain('"km":160');
+    expect(driverNote).toContain('"endOdo":469530');
+  });
+
   it('10. После паузы крона > 6 ч (22 ч в пути) fetchTrack запрашивает трек с начала рейса, а не обрезает 6 часами', async () => {
     const tripStartedIso = '2026-11-26T05:03:27Z';
     const tripStartSec = Math.floor(Date.parse(tripStartedIso) / 1000);

@@ -76,6 +76,7 @@ function buildRouteLegs(
   timezone: string,
   tripStartedAtIso?: string | null,
   tripStartOdoKm?: number,
+  returnArrival?: { arrivedAtIso: string; endOdoKm: number } | null,
 ): TripRouteLeg[] {
   if (stops.length === 0) return [];
   const legs: TripRouteLeg[] = [];
@@ -95,6 +96,19 @@ function buildRouteLegs(
       return { name: s.name, arr: s.arrived_at, dep: s.departed_at, odo: runningOdo };
     }),
   ];
+
+  if (returnArrival) {
+    const returnOdo =
+      Number.isFinite(returnArrival.endOdoKm) && returnArrival.endOdoKm >= runningOdo
+        ? Math.round(returnArrival.endOdoKm)
+        : runningOdo;
+    points.push({
+      name: baseName,
+      arr: returnArrival.arrivedAtIso,
+      dep: returnArrival.arrivedAtIso,
+      odo: returnOdo,
+    });
+  }
 
   for (let i = 0; i < points.length - 1; i++) {
     const fromPt = points[i]!;
@@ -568,7 +582,7 @@ async function executeCloseTripToReview(
     .eq('id', cmd.orderId)
     .eq('organization_id', ctx.organizationId)
     .eq('status', 'in_progress')
-    .select('id, client_id, price_without_vat, raw_parser_payload')
+    .select('id, client_id, price_without_vat, routes_json, raw_parser_payload')
     .maybeSingle();
 
   if (!closedOrder) {
@@ -578,7 +592,7 @@ async function executeCloseTripToReview(
 
   const { data: trip } = await ctx.supabase
     .from('trips')
-    .select('id, started_at, odometer_start, admin_note')
+    .select('id, started_at, odometer_start, admin_note, driver_note')
     .eq('id', cmd.tripId)
     .eq('organization_id', ctx.organizationId)
     .maybeSingle();
@@ -615,6 +629,24 @@ async function executeCloseTripToReview(
   const summaryNote = `Пробег: ${distanceKm} км | Подсказка ЗП: ${suggestedDriverPay} ₽ (${kmPay} ₽ + суточные ${perDiemPay} ₽) | Норматив ГСМ: ${fuelLiters} л (~${fuelCost} ₽)${timeoutNote}`;
   const prevAdminNote = trip.admin_note ? `${String(trip.admin_note)}\n` : '';
 
+  // Дописываем обратное плечо на базу в маршрутный лист [ROUTE_LEGS:...],
+  // чтобы сумма пробега по таблице плеч точно совпадала с общим пробегом рейса (odoEnd - odoStart).
+  const closedStops = asRouteStops(closedOrder.routes_json);
+  let nextDriverNote: string | undefined;
+  if (closedStops.length > 0) {
+    const finalLegs = buildRouteLegs(
+      closedStops,
+      ctx.orgSettings.telematics.base_geofence.name,
+      ctx.orgSettings.branding.timezone,
+      trip.started_at ? String(trip.started_at) : null,
+      odoStart,
+      { arrivedAtIso: cmd.arrivalTimeIso, endOdoKm: odoEnd },
+    );
+    if (finalLegs.length > 0) {
+      nextDriverNote = encodeTripRouteSheet(finalLegs, String(trip.driver_note ?? ''), true);
+    }
+  }
+
   // 2. Закрываем рейс в trips: status='completed', lifecycle_status='draft' (попадает на /review)
   await ctx.supabase
     .from('trips')
@@ -624,6 +656,7 @@ async function executeCloseTripToReview(
       status: 'completed',
       lifecycle_status: 'draft',
       admin_note: `${prevAdminNote}${summaryNote}`,
+      ...(nextDriverNote ? { driver_note: nextDriverNote } : {}),
       updated_at: new Date().toISOString(),
     })
     .eq('id', cmd.tripId)

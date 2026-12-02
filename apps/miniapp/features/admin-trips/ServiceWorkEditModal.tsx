@@ -54,6 +54,8 @@ export function ServiceWorkEditModal({
   const [addMechOpenKey, setAddMechOpenKey] = useState<string | null>(null);
   const [adminNote, setAdminNote] = useState<string>(order.admin_note || '');
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
 
   const [items, setItems] = useState<EditableWorkItem[]>(() => {
@@ -252,6 +254,29 @@ export function ServiceWorkEditModal({
       setError((err as Error).message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleDeleteWork() {
+    setDeleting(true);
+    setError('');
+    try {
+      const res = await fetch(`/api/admin/service-orders/${order.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'cancel_work',
+          work_id: work.id,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? 'Ошибка удаления работы');
+      onSaved();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setDeleting(false);
+      setConfirmDelete(false);
     }
   }
 
@@ -541,21 +566,54 @@ export function ServiceWorkEditModal({
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex-1 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-extrabold text-slate-700"
-            >
-              Отмена
-            </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={saving}
-              className="flex-[2] py-2.5 rounded-xl bg-orange-600 active:bg-orange-700 text-white text-xs font-black uppercase tracking-wide shadow-sm disabled:opacity-50"
-            >
-              {saving ? 'Сохранение...' : '✓ Сохранить изменения'}
-            </button>
+            {confirmDelete ? (
+              <>
+                <span className="text-xs font-bold text-rose-700 shrink-0">Удалить работу?</span>
+                <button
+                  type="button"
+                  onClick={handleDeleteWork}
+                  disabled={deleting}
+                  className="flex-1 py-2.5 rounded-xl bg-rose-600 active:bg-rose-700 text-white text-xs font-black disabled:opacity-50"
+                >
+                  {deleting ? 'Удаление...' : 'Да, удалить'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  disabled={deleting}
+                  className="px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-extrabold text-slate-700 disabled:opacity-50"
+                >
+                  Нет
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  disabled={saving || deleting}
+                  className="px-3 py-2.5 rounded-xl border border-rose-200 bg-rose-50 active:bg-rose-100 text-xs font-extrabold text-rose-700 shrink-0 disabled:opacity-50"
+                >
+                  🗑️ Удалить
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  disabled={saving}
+                  className="px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-extrabold text-slate-700 shrink-0 disabled:opacity-50"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  disabled={saving}
+                  className="flex-1 py-2.5 rounded-xl bg-orange-600 active:bg-orange-700 text-white text-xs font-black uppercase tracking-wide shadow-sm disabled:opacity-50"
+                >
+                  {saving ? 'Сохранение...' : '✓ Сохранить'}
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>

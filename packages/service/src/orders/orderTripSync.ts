@@ -175,6 +175,21 @@ export async function syncStrictOrdersForTrip(
         );
       }
 
+      // 4. Либо автопилотная заявка «ВЫЕЗД БЕЗ ЗАЯВКИ» на этом же рейсе без заполненного client_id,
+      // чтобы не создавать дубль без маршрута при утверждении рейса.
+      if (!match) {
+        match = (existingOrders || []).find(
+          (o: any) =>
+            o.status !== 'cancelled' &&
+            !assignedOrderIds.has(o.id) &&
+            o.active_trip_id === tripId &&
+            !o.raw_parser_payload?.trip_order_id &&
+            !o.client_id &&
+            (Boolean(o.raw_parser_payload?.autopilot_v2) ||
+              String(o.base_doc_name || '').includes('ВЫЕЗД БЕЗ ЗАЯВКИ')),
+        );
+      }
+
       if (match) {
         assignedOrderIds.add(match.id);
         const payload = match.raw_parser_payload || {};

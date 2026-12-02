@@ -246,7 +246,7 @@ export function GarageWorkEditModal({
     }
   }
 
-  async function handleDeleteOrder() {
+  async function handleDeleteWork() {
     setDeleting(true);
     setError('');
     try {
@@ -254,12 +254,12 @@ export function GarageWorkEditModal({
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'cancel',
-          admin_note: adminNote.trim() || 'Отменён на ревью — работа не выполнена',
+          action: 'cancel_work',
+          work_id: work.id,
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? 'Ошибка удаления наряда');
+      if (!res.ok) throw new Error(data.error ?? 'Ошибка удаления работы');
       onSaved();
     } catch (err) {
       setError((err as Error).message);
@@ -556,16 +556,14 @@ export function GarageWorkEditModal({
           <div className="flex items-center gap-2">
             {confirmDelete ? (
               <>
-                <span className="text-xs font-bold text-rose-700">
-                  Удалить наряд №{order.order_number}?
-                </span>
+                <span className="text-xs font-bold text-rose-700">Удалить только эту работу?</span>
                 <button
                   type="button"
-                  onClick={handleDeleteOrder}
+                  onClick={handleDeleteWork}
                   disabled={deleting}
                   className="px-3.5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer disabled:opacity-50"
                 >
-                  {deleting ? 'Удаление...' : 'Да, удалить'}
+                  {deleting ? 'Удаление...' : 'Да, удалить работу'}
                 </button>
                 <button
                   type="button"
@@ -584,7 +582,7 @@ export function GarageWorkEditModal({
                   disabled={saving || deleting}
                   className="px-3.5 py-2.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-extrabold text-rose-700 cursor-pointer disabled:opacity-50"
                 >
-                  Удалить наряд
+                  Удалить работу
                 </button>
                 <button
                   type="button"
