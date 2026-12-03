@@ -1,0 +1,617 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { ApiError, generateDeterministicUuid, type OrganizationSettings } from '@saldacargo/shared';
+import {
+  buildFormattedShuttleReportText,
+  calculateShuttleAmounts,
+  formatIsoDateRu,
+  formatShuttleRouteLine,
+  parseMoneyToKopeks,
+  sumMoneyStrings,
+} from './calculator';
+import type {
+  BillShuttleLogsInput,
+  CancelShuttleLogInput,
+  CreateShuttleLogInput,
+  ShuttleDirection,
+  ShuttleReportQuery,
+  UpdateShuttleLogInput,
+} from './schemas';
+import {
+  mapLogRow,
+  parseStopsSnapshot,
+  resolvePayrollDriverCategoryId,
+  toMoneyStr,
+  type RawShuttleLogRow,
+  type RawShuttleRouteRow,
+  type ShuttleLogRecord,
+} from './shuttleService';
+
+export interface CreateShuttleLogResult {
+  log: ShuttleLogRecord;
+  isDuplicate: boolean;
+}
+
+export async function createShuttleLog(
+  supabase: SupabaseClient,
+  organizationId: string,
+  actorUserId: string,
+  input: CreateShuttleLogInput,
+  orgSettings?: OrganizationSettings,
+): Promise<CreateShuttleLogResult> {
+  // 1. Проверка идемпотентности (повторная отправка возвращает существующую запись 200)
+  const { data: existingDup } = await supabase
+    .from('shuttle_logs')
+    .select('*')
+    .eq('organization_id', organizationId)
+    .eq('idempotency_key', input.idempotency_key)
+    .maybeSingle();
+
+  if (existingDup) {
+    const row = existingDup as RawShuttleLogRow;
+    return {
+      log: mapLogRow(row, {
+        routeNames: new Map(),
+        driverNames: new Map(),
+        counterpartyNames: new Map(),
+        settledTxIds: new Set(),
+      }),
+      isDuplicate: true,
+    };
+  }
+
+  // 2. Проверяем принадлежность водителя и маршрута к организации
+  const [{ data: driver }, { data: routeData }] = await Promise.all([
+    supabase
+      .from('users')
+      .select('id, name, default_organization_id')
+      .eq('id', input.driver_id)
+      .maybeSingle(),
+    supabase
+      .from('shuttle_routes')
+      .select('*')
+      .eq('id', input.route_id)
+      .eq('organization_id', organizationId)
+      .maybeSingle(),
+  ]);
+
+  if (
+    !driver ||
+    (driver.default_organization_id && driver.default_organization_id !== organizationId)
+  ) {
+    throw new ApiError(404, 'Водитель не найден в вашей организации');
+  }
+  if (!routeData) {
+    throw new ApiError(404, 'Маршрут развозки не найден');
+  }
+
+  const route = routeData as RawShuttleRouteRow;
+  const cleanStops = route.has_stops
+    ? input.stops.map((s) => s.trim()).filter((s) => s.length > 0)
+    : [];
+
+  const { clientAmount, driverAmount } = calculateShuttleAmounts({
+    basePrice: route.base_price,
+    perStopPrice: route.per_stop_price,
+    hasStops: route.has_stops,
+    stopsCount: cleanStops.length,
+    isInternal: route.is_internal,
+    driverAmountOverride: input.driver_amount_override,
+  });
+
+  const formattedLine = formatShuttleRouteLine({
+    originName: route.origin_name,
+    destinationName: route.destination_name,
+    directionType: input.direction_type,
+    hasStops: route.has_stops,
+    stops: cleanStops,
+    isExtra: input.is_extra,
+  });
+
+  const invoiceStatus = route.is_internal ? 'not_billable' : 'unbilled';
+  const payrollCategoryId = await resolvePayrollDriverCategoryId(
+    supabase,
+    organizationId,
+    orgSettings,
+  );
+
+  // 3. Создаём 1-к-1 транзакцию начисления ЗП водителю (100% от тарифа или ручной ввод)
+  const txIdempotencyKey = generateDeterministicUuid(`shuttle-payroll-${input.idempotency_key}`);
+  const txDescription = `Развозка (${formatIsoDateRu(input.work_date)}): ${formattedLine}`;
+  const txDateIso = `${input.work_date}T12:00:00.000Z`;
+
+  let payrollTxId: string | null = null;
+  if (parseMoneyToKopeks(driverAmount) > 0) {
+    const { data: txInserted, error: txErr } = await supabase
+      .from('transactions')
+      .insert({
+        organization_id: organizationId,
+        direction: 'expense',
+        amount: driverAmount,
+        category_id: payrollCategoryId,
+        lifecycle_status: 'approved',
+        settlement_status: 'pending',
+        from_wallet_id: null,
+        to_wallet_id: null,
+        related_user_id: input.driver_id,
+        counterparty_id: route.is_internal ? null : route.counterparty_id,
+        transaction_date: txDateIso,
+        description: txDescription,
+        idempotency_key: txIdempotencyKey,
+        created_by: actorUserId,
+      })
+      .select('id')
+      .single();
+
+    if (txErr) {
+      if (txErr.code === '23505') {
+        const { data: existingTx } = await supabase
+          .from('transactions')
+          .select('id')
+          .eq('organization_id', organizationId)
+          .eq('idempotency_key', txIdempotencyKey)
+          .maybeSingle();
+        payrollTxId = typeof existingTx?.id === 'string' ? existingTx.id : null;
+      } else {
+        throw new ApiError(500, `Ошибка начисления ЗП водителю: ${txErr.message}`);
+      }
+    } else if (txInserted && typeof txInserted.id === 'string') {
+      payrollTxId = txInserted.id;
+    }
+  }
+
+  // 4. Записываем рейс в журнал shuttle_logs
+  const { data: logInserted, error: logErr } = await supabase
+    .from('shuttle_logs')
+    .insert({
+      organization_id: organizationId,
+      driver_id: input.driver_id,
+      route_id: route.id,
+      counterparty_id: route.is_internal ? null : route.counterparty_id,
+      is_internal: route.is_internal,
+      work_date: input.work_date,
+      direction_type: input.direction_type,
+      is_extra: input.is_extra,
+      stops_snapshot: cleanStops,
+      stops_count: cleanStops.length,
+      base_price_snapshot: toMoneyStr(route.base_price),
+      per_stop_snapshot: route.has_stops ? toMoneyStr(route.per_stop_price) : '0.00',
+      client_amount: clientAmount,
+      driver_amount: driverAmount,
+      formatted_line: formattedLine,
+      notes: input.notes?.trim() || null,
+      lifecycle_status: 'approved',
+      invoice_status: invoiceStatus,
+      payroll_transaction_id: payrollTxId,
+      idempotency_key: input.idempotency_key,
+      created_by: actorUserId,
+    })
+    .select('*')
+    .single();
+
+  if (logErr) {
+    if (logErr.code === '23505') {
+      const { data: raceRow } = await supabase
+        .from('shuttle_logs')
+        .select('*')
+        .eq('organization_id', organizationId)
+        .eq('idempotency_key', input.idempotency_key)
+        .single();
+      return {
+        log: mapLogRow(raceRow as RawShuttleLogRow, {
+          routeNames: new Map([[route.id, route.name]]),
+          driverNames: new Map([[String(driver.id), String(driver.name ?? '')]]),
+          counterpartyNames: new Map(),
+          settledTxIds: new Set(),
+        }),
+        isDuplicate: true,
+      };
+    }
+    throw new ApiError(500, `Ошибка сохранения рейса развозки: ${logErr.message}`);
+  }
+
+  return {
+    log: mapLogRow(logInserted as RawShuttleLogRow, {
+      routeNames: new Map([[route.id, route.name]]),
+      driverNames: new Map([[String(driver.id), String(driver.name ?? '')]]),
+      counterpartyNames: new Map(),
+      settledTxIds: new Set(),
+    }),
+    isDuplicate: false,
+  };
+}
+
+export async function updateShuttleLog(
+  supabase: SupabaseClient,
+  organizationId: string,
+  logId: string,
+  input: UpdateShuttleLogInput,
+): Promise<ShuttleLogRecord> {
+  const { data: existingData } = await supabase
+    .from('shuttle_logs')
+    .select('*')
+    .eq('id', logId)
+    .eq('organization_id', organizationId)
+    .maybeSingle();
+
+  if (!existingData) {
+    throw new ApiError(404, 'Запись рейса не найдена');
+  }
+
+  const existing = existingData as RawShuttleLogRow;
+  if (existing.lifecycle_status === 'cancelled') {
+    throw new ApiError(400, 'Нельзя редактировать отменённый рейс');
+  }
+  if (existing.invoice_status === 'billed' || existing.invoice_status === 'paid') {
+    throw new ApiError(
+      400,
+      'По этому рейсу уже выставлен счёт заказчику. Редактирование заблокировано.',
+    );
+  }
+
+  if (existing.payroll_transaction_id) {
+    const { data: tx } = await supabase
+      .from('transactions')
+      .select('id, settlement_status')
+      .eq('id', existing.payroll_transaction_id)
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+
+    if (tx?.settlement_status === 'completed') {
+      throw new ApiError(
+        400,
+        'ЗП по этому рейсу уже выплачена водителю. Для правки сначала отмените выплату.',
+      );
+    }
+  }
+
+  const { data: routeData } = await supabase
+    .from('shuttle_routes')
+    .select('*')
+    .eq('id', existing.route_id)
+    .eq('organization_id', organizationId)
+    .maybeSingle();
+
+  if (!routeData) {
+    throw new ApiError(404, 'Маршрут рейса не найден');
+  }
+  const route = routeData as RawShuttleRouteRow;
+
+  const nextWorkDate = input.work_date ?? existing.work_date;
+  const nextDir: ShuttleDirection =
+    input.direction_type ??
+    (existing.direction_type === 'from_destination' || existing.direction_type === 'single'
+      ? existing.direction_type
+      : 'to_destination');
+  const nextIsExtra = input.is_extra ?? existing.is_extra;
+  const nextStops = route.has_stops
+    ? (input.stops ?? parseStopsSnapshot(existing.stops_snapshot))
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+    : [];
+
+  const { clientAmount, driverAmount } = calculateShuttleAmounts({
+    basePrice: existing.base_price_snapshot,
+    perStopPrice: existing.per_stop_snapshot,
+    hasStops: route.has_stops,
+    stopsCount: nextStops.length,
+    isInternal: existing.is_internal,
+    driverAmountOverride: input.driver_amount_override,
+  });
+
+  const formattedLine = formatShuttleRouteLine({
+    originName: route.origin_name,
+    destinationName: route.destination_name,
+    directionType: nextDir,
+    hasStops: route.has_stops,
+    stops: nextStops,
+    isExtra: nextIsExtra,
+  });
+
+  const nowIso = new Date().toISOString();
+
+  if (existing.payroll_transaction_id) {
+    const { error: txUpdErr } = await supabase
+      .from('transactions')
+      .update({
+        amount: driverAmount,
+        transaction_date: `${nextWorkDate}T12:00:00.000Z`,
+        description: `Развозка (${formatIsoDateRu(nextWorkDate)}): ${formattedLine}`,
+        updated_at: nowIso,
+      })
+      .eq('id', existing.payroll_transaction_id)
+      .eq('organization_id', organizationId);
+
+    if (txUpdErr) {
+      throw new ApiError(500, `Ошибка обновления начисления ЗП: ${txUpdErr.message}`);
+    }
+  }
+
+  const { data: updatedRow, error: updErr } = await supabase
+    .from('shuttle_logs')
+    .update({
+      work_date: nextWorkDate,
+      direction_type: nextDir,
+      is_extra: nextIsExtra,
+      stops_snapshot: nextStops,
+      stops_count: nextStops.length,
+      client_amount: clientAmount,
+      driver_amount: driverAmount,
+      formatted_line: formattedLine,
+      notes: input.notes !== undefined ? input.notes?.trim() || null : existing.notes,
+      updated_at: nowIso,
+    })
+    .eq('id', logId)
+    .eq('organization_id', organizationId)
+    .select('*')
+    .single();
+
+  if (updErr || !updatedRow) {
+    throw new ApiError(500, updErr?.message || 'Ошибка обновления рейса');
+  }
+
+  return mapLogRow(updatedRow as RawShuttleLogRow, {
+    routeNames: new Map([[route.id, route.name]]),
+    driverNames: new Map(),
+    counterpartyNames: new Map(),
+    settledTxIds: new Set(),
+  });
+}
+
+export async function cancelShuttleLog(
+  supabase: SupabaseClient,
+  organizationId: string,
+  logId: string,
+  input: CancelShuttleLogInput,
+): Promise<void> {
+  const { data: existingData } = await supabase
+    .from('shuttle_logs')
+    .select('*')
+    .eq('id', logId)
+    .eq('organization_id', organizationId)
+    .maybeSingle();
+
+  if (!existingData) {
+    throw new ApiError(404, 'Запись рейса не найдена');
+  }
+
+  const existing = existingData as RawShuttleLogRow;
+  if (existing.lifecycle_status === 'cancelled') {
+    return;
+  }
+
+  if (existing.invoice_status === 'billed' || existing.invoice_status === 'paid') {
+    throw new ApiError(
+      400,
+      'По этому рейсу уже выставлен счёт в Дебиторку. Отмена невозможна без отзыва счёта.',
+    );
+  }
+
+  if (existing.payroll_transaction_id) {
+    const { data: tx } = await supabase
+      .from('transactions')
+      .select('id, settlement_status')
+      .eq('id', existing.payroll_transaction_id)
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+
+    if (tx?.settlement_status === 'completed') {
+      throw new ApiError(
+        400,
+        'Начисление ЗП по этому рейсу уже выплачено водителю. Отмена заблокирована.',
+      );
+    }
+
+    await supabase
+      .from('transactions')
+      .update({
+        lifecycle_status: 'cancelled',
+        cancelled_reason: input.cancelled_reason,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', existing.payroll_transaction_id)
+      .eq('organization_id', organizationId);
+  }
+
+  const { error } = await supabase
+    .from('shuttle_logs')
+    .update({
+      lifecycle_status: 'cancelled',
+      cancelled_reason: input.cancelled_reason,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', logId)
+    .eq('organization_id', organizationId);
+
+  if (error) {
+    throw new ApiError(500, error.message);
+  }
+}
+
+export async function getShuttleReport(
+  supabase: SupabaseClient,
+  organizationId: string,
+  query: ShuttleReportQuery,
+) {
+  let q = supabase
+    .from('shuttle_logs')
+    .select('*')
+    .eq('organization_id', organizationId)
+    .neq('lifecycle_status', 'cancelled')
+    .gte('work_date', query.date_from)
+    .lte('work_date', query.date_to)
+    .order('work_date', { ascending: true })
+    .order('created_at', { ascending: true });
+
+  if (query.driver_id) q = q.eq('driver_id', query.driver_id);
+  if (query.route_id) q = q.eq('route_id', query.route_id);
+  if (query.counterparty_id) q = q.eq('counterparty_id', query.counterparty_id);
+  if (query.billing_filter === 'external_only') {
+    q = q.eq('is_internal', false);
+  } else if (query.billing_filter === 'unbilled_only') {
+    q = q.eq('is_internal', false).eq('invoice_status', 'unbilled');
+  }
+
+  const [{ data: logsData, error }, { data: routesData }, { data: cpsData }] = await Promise.all([
+    q,
+    supabase.from('shuttle_routes').select('id, name').eq('organization_id', organizationId),
+    supabase.from('counterparties').select('id, name').eq('organization_id', organizationId),
+  ]);
+
+  if (error) throw new ApiError(500, error.message);
+
+  const routeNames = new Map<string, string>();
+  for (const r of routesData ?? []) {
+    if (typeof r.id === 'string' && typeof r.name === 'string') routeNames.set(r.id, r.name);
+  }
+  const counterpartyNames = new Map<string, string>();
+  for (const c of cpsData ?? []) {
+    if (typeof c.id === 'string' && typeof c.name === 'string') counterpartyNames.set(c.id, c.name);
+  }
+
+  const items = ((logsData ?? []) as RawShuttleLogRow[]).map((row) =>
+    mapLogRow(row, {
+      routeNames,
+      driverNames: new Map(),
+      counterpartyNames,
+      settledTxIds: new Set(),
+    }),
+  );
+
+  const totalStops = items.reduce((acc, i) => acc + i.stops_count, 0);
+  const totalClientAmount = sumMoneyStrings(items.map((i) => i.client_amount));
+  const totalDriverAmount = sumMoneyStrings(items.map((i) => i.driver_amount));
+  const unbilledItems = items.filter((i) => !i.is_internal && i.invoice_status === 'unbilled');
+  const unbilledClientAmount = sumMoneyStrings(unbilledItems.map((i) => i.client_amount));
+
+  const formattedReportText = buildFormattedShuttleReportText(
+    items.map((i) => ({
+      workDate: i.work_date,
+      formattedLine: i.formatted_line,
+      amount: i.is_internal ? i.driver_amount : i.client_amount,
+      notes: i.notes,
+    })),
+  );
+
+  return {
+    date_from: query.date_from,
+    date_to: query.date_to,
+    total_runs: items.length,
+    total_stops: totalStops,
+    total_client_amount: totalClientAmount,
+    total_driver_amount: totalDriverAmount,
+    unbilled_runs_count: unbilledItems.length,
+    unbilled_client_amount: unbilledClientAmount,
+    formatted_report_text: formattedReportText,
+    items,
+  };
+}
+
+export async function billShuttleLogsToReceivable(
+  supabase: SupabaseClient,
+  organizationId: string,
+  actorUserId: string,
+  input: BillShuttleLogsInput,
+) {
+  const { data: cp } = await supabase
+    .from('counterparties')
+    .select('id, name')
+    .eq('id', input.counterparty_id)
+    .eq('organization_id', organizationId)
+    .maybeSingle();
+
+  if (!cp) {
+    throw new ApiError(404, 'Контрагент не найден в вашей организации');
+  }
+
+  const { data: logsData, error: logsErr } = await supabase
+    .from('shuttle_logs')
+    .select('*')
+    .eq('organization_id', organizationId)
+    .in('id', input.log_ids)
+    .order('work_date', { ascending: true });
+
+  if (logsErr) throw new ApiError(500, logsErr.message);
+
+  const rows = (logsData ?? []) as RawShuttleLogRow[];
+  if (rows.length !== input.log_ids.length) {
+    throw new ApiError(400, 'Часть выбранных рейсов не найдена');
+  }
+
+  for (const row of rows) {
+    if (row.lifecycle_status === 'cancelled') {
+      throw new ApiError(400, 'В выборке присутствует отменённый рейс');
+    }
+    if (row.is_internal) {
+      throw new ApiError(
+        400,
+        'Внутренние рейсы собственной организации не выставляются во внешний счёт',
+      );
+    }
+    if (row.invoice_status === 'billed' || row.invoice_status === 'paid') {
+      throw new ApiError(
+        400,
+        `Рейс за ${formatIsoDateRu(row.work_date)} уже включён в ранее выставленный счёт`,
+      );
+    }
+  }
+
+  const totalAmount = sumMoneyStrings(rows.map((r) => toMoneyStr(r.client_amount)));
+  if (parseMoneyToKopeks(totalAmount) <= 0) {
+    throw new ApiError(400, 'Итоговая сумма счёта должна быть больше нуля');
+  }
+
+  const minDate = rows[0]?.work_date ?? input.invoice_date;
+  const maxDate = rows[rows.length - 1]?.work_date ?? input.invoice_date;
+  const periodLabel =
+    minDate === maxDate
+      ? formatIsoDateRu(minDate)
+      : `${formatIsoDateRu(minDate)} – ${formatIsoDateRu(maxDate)}`;
+
+  const description =
+    input.description_override?.trim() ||
+    `Развозка персонала за период ${periodLabel} (${rows.length} рейсов)`;
+
+  const { data: recInserted, error: recErr } = await supabase
+    .from('manual_receivables')
+    .insert({
+      organization_id: organizationId,
+      counterparty_id: input.counterparty_id,
+      amount: totalAmount,
+      date: input.invoice_date,
+      description,
+      settled: false,
+      created_by: actorUserId,
+    })
+    .select('id')
+    .single();
+
+  if (recErr || !recInserted || typeof recInserted.id !== 'string') {
+    throw new ApiError(500, recErr?.message || 'Ошибка создания записи в Дебиторке');
+  }
+
+  const receivableId = recInserted.id;
+
+  const { error: updErr } = await supabase
+    .from('shuttle_logs')
+    .update({
+      invoice_status: 'billed',
+      receivable_id: receivableId,
+      counterparty_id: input.counterparty_id,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('organization_id', organizationId)
+    .in('id', input.log_ids);
+
+  if (updErr) {
+    throw new ApiError(500, updErr.message);
+  }
+
+  return {
+    receivable_id: receivableId,
+    counterparty_id: input.counterparty_id,
+    counterparty_name: String(cp.name ?? ''),
+    billed_runs_count: rows.length,
+    total_amount: totalAmount,
+    description,
+  };
+}

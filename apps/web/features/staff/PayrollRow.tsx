@@ -296,7 +296,7 @@ export function PayrollRow({
                 <span>Долг</span>
               </button>
             )}
-            {onOpenShifts && user.roles.includes('cleaner') && (
+            {onOpenShifts && (user.roles.includes('cleaner') || user.roles.includes('driver')) && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -304,7 +304,7 @@ export function PayrollRow({
                   onOpenShifts();
                 }}
                 className="text-[11px] font-bold text-teal-700 hover:text-teal-800 hover:underline flex items-center gap-0.5 cursor-pointer"
-                title="Календарь смен и ставка (отметить дни работы)"
+                title="Табель смен, маршрутов и точек"
               >
                 <span>📅</span>
                 <span>Смены</span>

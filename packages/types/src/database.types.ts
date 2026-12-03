@@ -2180,6 +2180,229 @@ export type Database = {
           },
         ];
       };
+      shuttle_logs: {
+        Row: {
+          base_price_snapshot: number;
+          cancelled_reason: string | null;
+          client_amount: number;
+          counterparty_id: string | null;
+          created_at: string;
+          created_by: string | null;
+          direction_type: string;
+          driver_amount: number;
+          driver_id: string;
+          formatted_line: string;
+          id: string;
+          idempotency_key: string;
+          invoice_status: string;
+          is_extra: boolean;
+          is_internal: boolean;
+          lifecycle_status: Database['public']['Enums']['lifecycle_status'];
+          notes: string | null;
+          organization_id: string;
+          payroll_transaction_id: string | null;
+          per_stop_snapshot: number;
+          receivable_id: string | null;
+          route_id: string;
+          stops_count: number;
+          stops_snapshot: Json;
+          updated_at: string;
+          work_date: string;
+        };
+        Insert: {
+          base_price_snapshot?: number;
+          cancelled_reason?: string | null;
+          client_amount?: number;
+          counterparty_id?: string | null;
+          created_at?: string;
+          created_by?: string | null;
+          direction_type?: string;
+          driver_amount?: number;
+          driver_id: string;
+          formatted_line: string;
+          id?: string;
+          idempotency_key: string;
+          invoice_status?: string;
+          is_extra?: boolean;
+          is_internal?: boolean;
+          lifecycle_status?: Database['public']['Enums']['lifecycle_status'];
+          notes?: string | null;
+          organization_id: string;
+          payroll_transaction_id?: string | null;
+          per_stop_snapshot?: number;
+          receivable_id?: string | null;
+          route_id: string;
+          stops_count?: number;
+          stops_snapshot?: Json;
+          updated_at?: string;
+          work_date: string;
+        };
+        Update: {
+          base_price_snapshot?: number;
+          cancelled_reason?: string | null;
+          client_amount?: number;
+          counterparty_id?: string | null;
+          created_at?: string;
+          created_by?: string | null;
+          direction_type?: string;
+          driver_amount?: number;
+          driver_id?: string;
+          formatted_line?: string;
+          id?: string;
+          idempotency_key?: string;
+          invoice_status?: string;
+          is_extra?: boolean;
+          is_internal?: boolean;
+          lifecycle_status?: Database['public']['Enums']['lifecycle_status'];
+          notes?: string | null;
+          organization_id?: string;
+          payroll_transaction_id?: string | null;
+          per_stop_snapshot?: number;
+          receivable_id?: string | null;
+          route_id?: string;
+          stops_count?: number;
+          stops_snapshot?: Json;
+          updated_at?: string;
+          work_date?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'shuttle_logs_counterparty_id_fkey';
+            columns: ['counterparty_id'];
+            isOneToOne: false;
+            referencedRelation: 'counterparties';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'shuttle_logs_driver_id_fkey';
+            columns: ['driver_id'];
+            isOneToOne: false;
+            referencedRelation: 'users';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'shuttle_logs_payroll_transaction_id_fkey';
+            columns: ['payroll_transaction_id'];
+            isOneToOne: false;
+            referencedRelation: 'transactions';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'shuttle_logs_receivable_id_fkey';
+            columns: ['receivable_id'];
+            isOneToOne: false;
+            referencedRelation: 'manual_receivables';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'shuttle_logs_route_id_fkey';
+            columns: ['route_id'];
+            isOneToOne: false;
+            referencedRelation: 'shuttle_routes';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      shuttle_route_stops: {
+        Row: {
+          address: string;
+          created_at: string;
+          id: string;
+          is_active: boolean;
+          organization_id: string;
+          route_id: string;
+          sort_order: number;
+          updated_at: string;
+        };
+        Insert: {
+          address: string;
+          created_at?: string;
+          id?: string;
+          is_active?: boolean;
+          organization_id: string;
+          route_id: string;
+          sort_order?: number;
+          updated_at?: string;
+        };
+        Update: {
+          address?: string;
+          created_at?: string;
+          id?: string;
+          is_active?: boolean;
+          organization_id?: string;
+          route_id?: string;
+          sort_order?: number;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'shuttle_route_stops_route_id_fkey';
+            columns: ['route_id'];
+            isOneToOne: false;
+            referencedRelation: 'shuttle_routes';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      shuttle_routes: {
+        Row: {
+          base_price: number;
+          counterparty_id: string | null;
+          created_at: string;
+          destination_name: string;
+          has_stops: boolean;
+          id: string;
+          is_active: boolean;
+          is_internal: boolean;
+          name: string;
+          organization_id: string;
+          origin_name: string;
+          per_stop_price: number;
+          sort_order: number;
+          updated_at: string;
+        };
+        Insert: {
+          base_price?: number;
+          counterparty_id?: string | null;
+          created_at?: string;
+          destination_name: string;
+          has_stops?: boolean;
+          id?: string;
+          is_active?: boolean;
+          is_internal?: boolean;
+          name: string;
+          organization_id: string;
+          origin_name: string;
+          per_stop_price?: number;
+          sort_order?: number;
+          updated_at?: string;
+        };
+        Update: {
+          base_price?: number;
+          counterparty_id?: string | null;
+          created_at?: string;
+          destination_name?: string;
+          has_stops?: boolean;
+          id?: string;
+          is_active?: boolean;
+          is_internal?: boolean;
+          name?: string;
+          organization_id?: string;
+          origin_name?: string;
+          per_stop_price?: number;
+          sort_order?: number;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'shuttle_routes_counterparty_id_fkey';
+            columns: ['counterparty_id'];
+            isOneToOne: false;
+            referencedRelation: 'counterparties';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       sto_settings: {
         Row: {
           company_address: string;

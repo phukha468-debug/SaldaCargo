@@ -6,6 +6,7 @@ import { Money, cn } from '@saldacargo/ui';
 import { PayslipModal } from './payslip-modal';
 import { AccountableSection } from './accountable-section';
 import { ShiftCalendarModal } from './shift-calendar-modal';
+import { ShuttleTimesheetModal } from '@/features/staff/shuttle/ShuttleTimesheetModal';
 import { MONTH_NAMES } from '@/features/staff/constants';
 import { GROUP_CONFIG } from '@/features/staff/groupConfig';
 import type {
@@ -435,22 +436,39 @@ export default function StaffPage() {
         />
       )}
 
-      {shiftModalUser && (
-        <ShiftCalendarModal
-          user={shiftModalUser}
-          initialYear={year}
-          initialMonth={month}
-          onClose={() => setShiftModalUser(null)}
-          onSaved={() => {
-            qc.invalidateQueries({ queryKey: ['staff-payroll'] });
-          }}
-          onOpenPayslip={() => {
-            const u = shiftModalUser;
-            setShiftModalUser(null);
-            setPayslipUser(u);
-          }}
-        />
-      )}
+      {shiftModalUser &&
+        (shiftModalUser.roles.includes('driver') ? (
+          <ShuttleTimesheetModal
+            user={shiftModalUser}
+            initialYear={year}
+            initialMonth={month}
+            onClose={() => setShiftModalUser(null)}
+            onSaved={() => {
+              qc.invalidateQueries({ queryKey: ['staff-payroll'] });
+              qc.invalidateQueries({ queryKey: ['receivables'] });
+            }}
+            onOpenPayslip={() => {
+              const u = shiftModalUser;
+              setShiftModalUser(null);
+              setPayslipUser(u);
+            }}
+          />
+        ) : (
+          <ShiftCalendarModal
+            user={shiftModalUser}
+            initialYear={year}
+            initialMonth={month}
+            onClose={() => setShiftModalUser(null)}
+            onSaved={() => {
+              qc.invalidateQueries({ queryKey: ['staff-payroll'] });
+            }}
+            onOpenPayslip={() => {
+              const u = shiftModalUser;
+              setShiftModalUser(null);
+              setPayslipUser(u);
+            }}
+          />
+        ))}
 
       {payslipUser && (
         <PayslipModal
