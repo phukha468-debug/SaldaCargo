@@ -19,6 +19,7 @@ export interface ShuttleRouteDto {
   counterparty_name: string | null;
   base_price: string;
   per_stop_price: string;
+  included_stops_count: number;
   has_stops: boolean;
   sort_order: number;
   is_active: boolean;
@@ -44,6 +45,7 @@ export interface ShuttleLogDto {
   stops_count: number;
   base_price_snapshot: string;
   per_stop_snapshot: string;
+  included_stops_snapshot: number;
   client_amount: string;
   driver_amount: string;
   formatted_line: string;

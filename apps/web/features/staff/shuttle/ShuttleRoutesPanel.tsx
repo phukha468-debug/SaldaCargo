@@ -25,7 +25,8 @@ export const ShuttleRoutesPanel: React.FC<ShuttleRoutesPanelProps> = ({
   const [counterpartyId, setCounterpartyId] = useState('');
   const [basePrice, setBasePrice] = useState('2000');
   const [hasStops, setHasStops] = useState(true);
-  const [perStopPrice, setPerStopPrice] = useState('250');
+  const [perStopPrice, setPerStopPrice] = useState('300');
+  const [includedStopsCount, setIncludedStopsCount] = useState('1');
   const [initialStopsText, setInitialStopsText] = useState('');
   const [savingRoute, setSavingRoute] = useState(false);
 
@@ -44,7 +45,8 @@ export const ShuttleRoutesPanel: React.FC<ShuttleRoutesPanelProps> = ({
     setCounterpartyId('');
     setBasePrice('2000');
     setHasStops(true);
-    setPerStopPrice('250');
+    setPerStopPrice('300');
+    setIncludedStopsCount('1');
     setInitialStopsText('');
     setShowForm(true);
   };
@@ -58,6 +60,7 @@ export const ShuttleRoutesPanel: React.FC<ShuttleRoutesPanelProps> = ({
     setBasePrice(String(parseFloat(route.base_price)));
     setHasStops(route.has_stops);
     setPerStopPrice(String(parseFloat(route.per_stop_price)));
+    setIncludedStopsCount(String(route.included_stops_count ?? 1));
     setInitialStopsText('');
     setShowForm(true);
   };
@@ -95,6 +98,9 @@ export const ShuttleRoutesPanel: React.FC<ShuttleRoutesPanelProps> = ({
             counterparty_id: isInternal || !counterpartyId ? null : counterpartyId,
             base_price: basePrice || '0',
             per_stop_price: hasStops ? perStopPrice || '0' : '0',
+            included_stops_count: hasStops
+              ? Math.max(0, parseInt(includedStopsCount || '0', 10))
+              : 0,
             has_stops: hasStops,
           }),
         });
@@ -119,6 +125,9 @@ export const ShuttleRoutesPanel: React.FC<ShuttleRoutesPanelProps> = ({
             counterparty_id: isInternal || !counterpartyId ? null : counterpartyId,
             base_price: basePrice || '0',
             per_stop_price: hasStops ? perStopPrice || '0' : '0',
+            included_stops_count: hasStops
+              ? Math.max(0, parseInt(includedStopsCount || '0', 10))
+              : 0,
             has_stops: hasStops,
             initial_stops: initialStops,
           }),
@@ -240,7 +249,7 @@ export const ShuttleRoutesPanel: React.FC<ShuttleRoutesPanelProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
             <div>
               <label className="block font-bold text-slate-600 mb-0.5">Откуда:</label>
               <input
@@ -280,7 +289,7 @@ export const ShuttleRoutesPanel: React.FC<ShuttleRoutesPanelProps> = ({
                   onChange={(e) => setHasStops(e.target.checked)}
                   className="accent-teal-600"
                 />
-                <span>За 1 точку (₽):</span>
+                <span>Доп. точка (₽):</span>
               </label>
               <input
                 type="number"
@@ -289,6 +298,24 @@ export const ShuttleRoutesPanel: React.FC<ShuttleRoutesPanelProps> = ({
                 disabled={!hasStops}
                 value={hasStops ? perStopPrice : '0'}
                 onChange={(e) => setPerStopPrice(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 font-mono font-bold disabled:bg-slate-100 disabled:text-slate-400"
+              />
+            </div>
+            <div>
+              <label
+                className="block font-bold text-slate-600 mb-0.5"
+                title="Сколько первых вписанных адресов входит в базовый тариф бесплатно"
+              >
+                В базе адресов:
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="50"
+                step="1"
+                disabled={!hasStops}
+                value={hasStops ? includedStopsCount : '0'}
+                onChange={(e) => setIncludedStopsCount(e.target.value)}
                 className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 font-mono font-bold disabled:bg-slate-100 disabled:text-slate-400"
               />
             </div>
@@ -431,6 +458,15 @@ export const ShuttleRoutesPanel: React.FC<ShuttleRoutesPanelProps> = ({
                             <>
                               {' '}
                               + <Money amount={route.per_stop_price} /> / точ.
+                              {route.included_stops_count > 0 && (
+                                <span className="ml-1 font-sans text-xs font-semibold text-teal-700">
+                                  (
+                                  {route.included_stops_count === 1
+                                    ? '1-й беспл.'
+                                    : `${route.included_stops_count} беспл.`}
+                                  )
+                                </span>
+                              )}
                             </>
                           ) : (
                             ' (фикс)'

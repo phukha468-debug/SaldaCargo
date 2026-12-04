@@ -126,19 +126,38 @@ export const ShuttleRunFormModal: React.FC<ShuttleRunFormModalProps> = ({
     }
   };
 
+  const includedStopsCount = selectedRoute?.has_stops
+    ? editingLog
+      ? editingLog.included_stops_snapshot
+      : selectedRoute.included_stops_count
+    : 0;
+
   const calculated = useMemo(() => {
     if (!selectedRoute) {
-      return { tariffAmount: '0.00', clientAmount: '0.00', driverAmount: '0.00' };
+      return {
+        tariffAmount: '0.00',
+        clientAmount: '0.00',
+        driverAmount: '0.00',
+        billableStopsCount: 0,
+      };
     }
     return calculateShuttleAmounts({
       basePrice: editingLog ? editingLog.base_price_snapshot : selectedRoute.base_price,
       perStopPrice: editingLog ? editingLog.per_stop_snapshot : selectedRoute.per_stop_price,
       hasStops: selectedRoute.has_stops,
       stopsCount: selectedStops.length,
+      includedStopsCount,
       isInternal: selectedRoute.is_internal,
       driverAmountOverride: useManualPay && manualDriverAmount ? manualDriverAmount : null,
     });
-  }, [selectedRoute, editingLog, selectedStops.length, useManualPay, manualDriverAmount]);
+  }, [
+    selectedRoute,
+    editingLog,
+    selectedStops.length,
+    includedStopsCount,
+    useManualPay,
+    manualDriverAmount,
+  ]);
 
   const previewLine = useMemo(() => {
     if (!selectedRoute) return '';
@@ -480,6 +499,12 @@ export const ShuttleRunFormModal: React.FC<ShuttleRunFormModalProps> = ({
             <span className="text-base font-black text-emerald-700">
               <Money amount={calculated.driverAmount} />
             </span>
+            {selectedRoute?.has_stops && includedStopsCount > 0 && (
+              <span className="ml-2 text-xs text-slate-500 font-semibold">
+                ({includedStopsCount === 1 ? '1-й адрес в базе' : `${includedStopsCount} в базе`},
+                платных: {calculated.billableStopsCount})
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2">

@@ -30,6 +30,7 @@ export interface ShuttleRouteRecord {
   counterparty_name: string | null;
   base_price: string;
   per_stop_price: string;
+  included_stops_count: number;
   has_stops: boolean;
   sort_order: number;
   is_active: boolean;
@@ -55,6 +56,7 @@ export interface ShuttleLogRecord {
   stops_count: number;
   base_price_snapshot: string;
   per_stop_snapshot: string;
+  included_stops_snapshot: number;
   client_amount: string;
   driver_amount: string;
   formatted_line: string;
@@ -77,6 +79,7 @@ export interface RawShuttleRouteRow {
   counterparty_id: string | null;
   base_price: number | string;
   per_stop_price: number | string;
+  included_stops_count?: number;
   has_stops: boolean;
   sort_order: number;
   is_active: boolean;
@@ -105,6 +108,7 @@ export interface RawShuttleLogRow {
   stops_count: number;
   base_price_snapshot: number | string;
   per_stop_snapshot: number | string;
+  included_stops_snapshot?: number;
   client_amount: number | string;
   driver_amount: number | string;
   formatted_line: string;
@@ -200,6 +204,7 @@ export function mapLogRow(
     stops_count: row.stops_count,
     base_price_snapshot: toMoneyStr(row.base_price_snapshot),
     per_stop_snapshot: toMoneyStr(row.per_stop_snapshot),
+    included_stops_snapshot: row.included_stops_snapshot ?? 1,
     client_amount: toMoneyStr(row.client_amount),
     driver_amount: toMoneyStr(row.driver_amount),
     formatted_line: row.formatted_line,
@@ -325,6 +330,7 @@ export async function getShuttleBootstrap(
         : null,
       base_price: toMoneyStr(r.base_price),
       per_stop_price: toMoneyStr(r.per_stop_price),
+      included_stops_count: r.has_stops ? (r.included_stops_count ?? 1) : 0,
       has_stops: r.has_stops,
       sort_order: r.sort_order,
       is_active: r.is_active,
@@ -391,6 +397,7 @@ export async function createShuttleRoute(
       counterparty_id: input.is_internal ? null : (input.counterparty_id ?? null),
       base_price: toMoneyStr(input.base_price),
       per_stop_price: input.has_stops ? toMoneyStr(input.per_stop_price) : '0.00',
+      included_stops_count: input.has_stops ? (input.included_stops_count ?? 1) : 0,
       has_stops: input.has_stops,
       sort_order: input.sort_order ?? 0,
       is_active: true,
@@ -448,6 +455,7 @@ export async function createShuttleRoute(
     counterparty_name: null,
     base_price: toMoneyStr(routeRow.base_price),
     per_stop_price: toMoneyStr(routeRow.per_stop_price),
+    included_stops_count: routeRow.has_stops ? (routeRow.included_stops_count ?? 1) : 0,
     has_stops: routeRow.has_stops,
     sort_order: routeRow.sort_order,
     is_active: routeRow.is_active,
@@ -474,6 +482,9 @@ export async function updateShuttleRoute(
   }
   if (input.base_price !== undefined) patch.base_price = toMoneyStr(input.base_price);
   if (input.per_stop_price !== undefined) patch.per_stop_price = toMoneyStr(input.per_stop_price);
+  if (input.included_stops_count !== undefined) {
+    patch.included_stops_count = input.included_stops_count;
+  }
   if (input.has_stops !== undefined) patch.has_stops = input.has_stops;
   if (input.sort_order !== undefined) patch.sort_order = input.sort_order;
   if (input.is_active !== undefined) patch.is_active = input.is_active;

@@ -91,11 +91,14 @@ export async function createShuttleLog(
     ? input.stops.map((s) => s.trim()).filter((s) => s.length > 0)
     : [];
 
+  const includedStopsCount = route.has_stops ? (route.included_stops_count ?? 1) : 0;
+
   const { clientAmount, driverAmount } = calculateShuttleAmounts({
     basePrice: route.base_price,
     perStopPrice: route.per_stop_price,
     hasStops: route.has_stops,
     stopsCount: cleanStops.length,
+    includedStopsCount,
     isInternal: route.is_internal,
     driverAmountOverride: input.driver_amount_override,
   });
@@ -177,6 +180,7 @@ export async function createShuttleLog(
       stops_count: cleanStops.length,
       base_price_snapshot: toMoneyStr(route.base_price),
       per_stop_snapshot: route.has_stops ? toMoneyStr(route.per_stop_price) : '0.00',
+      included_stops_snapshot: includedStopsCount,
       client_amount: clientAmount,
       driver_amount: driverAmount,
       formatted_line: formattedLine,
@@ -296,6 +300,7 @@ export async function updateShuttleLog(
     perStopPrice: existing.per_stop_snapshot,
     hasStops: route.has_stops,
     stopsCount: nextStops.length,
+    includedStopsCount: existing.included_stops_snapshot ?? route.included_stops_count ?? 1,
     isInternal: existing.is_internal,
     driverAmountOverride: input.driver_amount_override,
   });

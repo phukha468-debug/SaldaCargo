@@ -2194,6 +2194,7 @@ export type Database = {
           formatted_line: string;
           id: string;
           idempotency_key: string;
+          included_stops_snapshot: number;
           invoice_status: string;
           is_extra: boolean;
           is_internal: boolean;
@@ -2222,6 +2223,7 @@ export type Database = {
           formatted_line: string;
           id?: string;
           idempotency_key: string;
+          included_stops_snapshot?: number;
           invoice_status?: string;
           is_extra?: boolean;
           is_internal?: boolean;
@@ -2250,6 +2252,7 @@ export type Database = {
           formatted_line?: string;
           id?: string;
           idempotency_key?: string;
+          included_stops_snapshot?: number;
           invoice_status?: string;
           is_extra?: boolean;
           is_internal?: boolean;
@@ -2352,6 +2355,7 @@ export type Database = {
           destination_name: string;
           has_stops: boolean;
           id: string;
+          included_stops_count: number;
           is_active: boolean;
           is_internal: boolean;
           name: string;
@@ -2368,6 +2372,7 @@ export type Database = {
           destination_name: string;
           has_stops?: boolean;
           id?: string;
+          included_stops_count?: number;
           is_active?: boolean;
           is_internal?: boolean;
           name: string;
@@ -2384,6 +2389,7 @@ export type Database = {
           destination_name?: string;
           has_stops?: boolean;
           id?: string;
+          included_stops_count?: number;
           is_active?: boolean;
           is_internal?: boolean;
           name?: string;

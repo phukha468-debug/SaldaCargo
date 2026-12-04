@@ -48,6 +48,7 @@ export interface CalculateShuttleAmountsInput {
   perStopPrice: string | number;
   hasStops: boolean;
   stopsCount: number;
+  includedStopsCount?: number;
   isInternal: boolean;
   driverAmountOverride?: string | null;
 }
@@ -56,11 +57,13 @@ export interface CalculatedShuttleAmounts {
   tariffAmount: string;
   clientAmount: string;
   driverAmount: string;
+  billableStopsCount: number;
 }
 
 /**
  * Рассчитывает стоимость рейса развозки:
- * - Тариф рейса = base_price + (has_stops ? stops_count * per_stop_price : 0)
+ * - Платные адреса = max(0, stops_count - included_stops_count)
+ * - Тариф рейса = base_price + (has_stops ? billable_stops_count * per_stop_price : 0)
  * - clientAmount = 0.00 для внутренних маршрутов собственной организации, иначе 100% тарифа
  * - driverAmount = ручной ввод администратора (если передан), иначе 100% тарифа
  */
@@ -70,8 +73,12 @@ export function calculateShuttleAmounts(
   const baseKopeks = Math.max(0, parseMoneyToKopeks(input.basePrice));
   const perStopKopeks = input.hasStops ? Math.max(0, parseMoneyToKopeks(input.perStopPrice)) : 0;
   const safeStopsCount = input.hasStops ? Math.max(0, Math.trunc(input.stopsCount)) : 0;
+  const safeIncludedStops = input.hasStops
+    ? Math.max(0, Math.trunc(input.includedStopsCount ?? 0))
+    : 0;
+  const billableStopsCount = Math.max(0, safeStopsCount - safeIncludedStops);
 
-  const tariffKopeks = baseKopeks + safeStopsCount * perStopKopeks;
+  const tariffKopeks = baseKopeks + billableStopsCount * perStopKopeks;
   const tariffAmount = formatKopeksToMoney(tariffKopeks);
 
   const clientAmount = input.isInternal ? '0.00' : tariffAmount;
@@ -89,6 +96,7 @@ export function calculateShuttleAmounts(
     tariffAmount,
     clientAmount,
     driverAmount,
+    billableStopsCount,
   };
 }
 

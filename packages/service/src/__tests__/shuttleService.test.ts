@@ -142,6 +142,7 @@ describe('Shuttle calculator and invoice line formatting', () => {
       tariffAmount: '3000.00',
       clientAmount: '3000.00',
       driverAmount: '3000.00',
+      billableStopsCount: 4,
     });
 
     const res3Stops = calculateShuttleAmounts({
@@ -167,6 +168,7 @@ describe('Shuttle calculator and invoice line formatting', () => {
       tariffAmount: '1000.00',
       clientAmount: '0.00',
       driverAmount: '1000.00',
+      billableStopsCount: 0,
     });
   });
 
@@ -214,6 +216,37 @@ describe('Shuttle calculator and invoice line formatting', () => {
     expect(reportText).toContain('01.12.2026 Пункт А');
     expect(reportText).toContain('ИТОГО: 5 500 ₽');
   });
+
+  it('includes first stop in base tariff and charges subsequent stops at per_stop_price', () => {
+    const common = {
+      basePrice: '2000.00',
+      perStopPrice: '300.00',
+      hasStops: true,
+      includedStopsCount: 1,
+      isInternal: false,
+    };
+
+    expect(calculateShuttleAmounts({ ...common, stopsCount: 0 })).toMatchObject({
+      tariffAmount: '2000.00',
+      driverAmount: '2000.00',
+      billableStopsCount: 0,
+    });
+    expect(calculateShuttleAmounts({ ...common, stopsCount: 1 })).toMatchObject({
+      tariffAmount: '2000.00',
+      driverAmount: '2000.00',
+      billableStopsCount: 0,
+    });
+    expect(calculateShuttleAmounts({ ...common, stopsCount: 2 })).toMatchObject({
+      tariffAmount: '2300.00',
+      driverAmount: '2300.00',
+      billableStopsCount: 1,
+    });
+    expect(calculateShuttleAmounts({ ...common, stopsCount: 4 })).toMatchObject({
+      tariffAmount: '2900.00',
+      driverAmount: '2900.00',
+      billableStopsCount: 3,
+    });
+  });
 });
 
 describe('Shuttle service mutations, payroll sync, soft-delete and receivables', () => {
@@ -236,6 +269,7 @@ describe('Shuttle service mutations, payroll sync, soft-delete and receivables',
         counterparty_id: CLIENT_ID,
         base_price: '2000.00',
         per_stop_price: '250.00',
+        included_stops_count: 0,
         has_stops: true,
         sort_order: 0,
         is_active: true,
