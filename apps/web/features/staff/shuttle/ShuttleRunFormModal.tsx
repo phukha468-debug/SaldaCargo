@@ -12,6 +12,7 @@ import { formatIsoDateShortRu, type ShuttleLogDto, type ShuttleRouteDto } from '
 interface ShuttleRunFormModalProps {
   driverId: string;
   routes: ShuttleRouteDto[];
+  organizationName: string;
   initialDate: string;
   initialRouteId?: string;
   initialDirection?: ShuttleDirection;
@@ -26,6 +27,7 @@ interface ShuttleRunFormModalProps {
 export const ShuttleRunFormModal: React.FC<ShuttleRunFormModalProps> = ({
   driverId,
   routes,
+  organizationName,
   initialDate,
   initialRouteId,
   initialDirection = 'to_destination',
@@ -51,13 +53,18 @@ export const ShuttleRunFormModal: React.FC<ShuttleRunFormModalProps> = ({
       (selectedRoute && !selectedRoute.has_stops ? 'single' : initialDirection),
   );
   const [isExtra, setIsExtra] = useState(editingLog?.is_extra ?? initialIsExtra);
-  const [selectedStops, setSelectedStops] = useState<string[]>(editingLog?.stops ?? suggestedStops);
+  const [selectedStops, setSelectedStops] = useState<string[]>(() => {
+    if (editingLog) return [...editingLog.stops];
+    if (suggestedStops.length > 0) return [...suggestedStops];
+    return [];
+  });
   const [manualDriverAmount, setManualDriverAmount] = useState(
     editingLog ? editingLog.driver_amount : '',
   );
   const [useManualPay, setUseManualPay] = useState(false);
   const [notes, setNotes] = useState(editingLog?.notes ?? '');
   const [newStopAddress, setNewStopAddress] = useState('');
+  const [saveNewStopToDir, setSaveNewStopToDir] = useState(true);
   const [addingStop, setAddingStop] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -73,34 +80,45 @@ export const ShuttleRunFormModal: React.FC<ShuttleRunFormModalProps> = ({
     }
   };
 
+  // КНОПКА РЕВЕРС: переворачивает направление маршрута И разворачивает адреса в обратном порядке!
+  const handleReverseRouteAndStops = () => {
+    if (!selectedRoute?.has_stops) return;
+    setDirectionType((prev) =>
+      prev === 'from_destination' ? 'to_destination' : 'from_destination',
+    );
+    setSelectedStops((prev) => [...prev].reverse());
+  };
+
   const toggleStop = (address: string) => {
     setSelectedStops((prev) =>
       prev.includes(address) ? prev.filter((item) => item !== address) : [...prev, address],
     );
   };
 
-  const handleReverseStops = () => {
-    setSelectedStops((prev) => [...prev].reverse());
+  const removeSelectedStopAt = (index: number) => {
+    setSelectedStops((prev) => prev.filter((_, idx) => idx !== index));
   };
 
-  const handleAddQuickStop = async () => {
+  const handleAddStopFromInput = async () => {
     const clean = newStopAddress.trim();
     if (!clean || !selectedRoute) return;
     setAddingStop(true);
     setError('');
     try {
-      const res = await fetch('/api/staff/shuttle/stops', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ route_id: selectedRoute.id, address: clean }),
-      });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(data.error || 'Ошибка добавления адреса');
+      if (saveNewStopToDir) {
+        const res = await fetch('/api/staff/shuttle/stops', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ route_id: selectedRoute.id, address: clean }),
+        });
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(data.error || 'Ошибка добавления адреса в справочник');
+        onStopsUpdated();
+      }
       if (!selectedStops.includes(clean)) {
         setSelectedStops((prev) => [...prev, clean]);
       }
       setNewStopAddress('');
-      onStopsUpdated();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка добавления точки');
     } finally {
@@ -134,7 +152,6 @@ export const ShuttleRunFormModal: React.FC<ShuttleRunFormModalProps> = ({
     });
   }, [selectedRoute, directionType, selectedStops, isExtra]);
 
-  // Все доступные чипы: постоянные точки маршрута + исторические точки редактируемого рейса
   const availableAddresses = useMemo(() => {
     const fromRoute = selectedRoute?.stops.map((s) => s.address) ?? [];
     const combined = new Set([...fromRoute, ...selectedStops]);
@@ -191,20 +208,40 @@ export const ShuttleRunFormModal: React.FC<ShuttleRunFormModalProps> = ({
     }
   };
 
+  const currentDirectionLabel = selectedRoute
+    ? !selectedRoute.has_stops
+      ? `${selectedRoute.origin_name} ↔ ${selectedRoute.destination_name}`
+      : directionType === 'from_destination'
+        ? `${selectedRoute.destination_name} → ${selectedRoute.origin_name}`
+        : `${selectedRoute.origin_name} → ${selectedRoute.destination_name}`
+    : '';
+
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 bg-slate-900/60 backdrop-blur-xs">
       <form
         onSubmit={handleSubmit}
-        className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full p-4 space-y-3 text-xs"
+        className="bg-white rounded-2xl shadow-2xl border-2 border-slate-300 max-w-xl w-full p-4 space-y-3 text-xs max-h-[92vh] overflow-y-auto"
       >
-        <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
-          <h4 className="text-sm font-black text-slate-900">
-            {editingLog
-              ? '✏️ Редактировать рейс развозки'
-              : isExtra
-                ? '⚡ Добавить доп. рейс по запросу клиента'
-                : '🚌 Добавить рейс в табель'}
-          </h4>
+        <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <h4 className="text-sm font-black text-slate-900 truncate">
+              {editingLog
+                ? '✏️ Редактировать рейс'
+                : isExtra
+                  ? '⚡ Доп. рейс по запросу'
+                  : '🚌 Добавить рейс в день'}
+            </h4>
+            {selectedRoute &&
+              (selectedRoute.is_internal ? (
+                <span className="px-2 py-0.5 rounded-md bg-amber-400 text-slate-950 font-black shrink-0">
+                  🏠 {organizationName}
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded-md bg-sky-600 text-white font-black shrink-0">
+                  🏢 {selectedRoute.counterparty_name || 'Заказчик'}
+                </span>
+              ))}
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -248,37 +285,27 @@ export const ShuttleRunFormModal: React.FC<ShuttleRunFormModalProps> = ({
           </div>
         </div>
 
+        {/* Блок направления + КНОПКА РЕВЕРСА МАРШРУТА И АДРЕСОВ */}
         {selectedRoute?.has_stops && (
-          <div>
-            <label className="block font-bold text-slate-700 mb-1">Направление движения:</label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setDirectionType('to_destination')}
-                className={`py-2 px-2.5 rounded-xl border font-bold text-center cursor-pointer transition-colors ${
-                  directionType === 'to_destination'
-                    ? 'bg-teal-600 text-white border-teal-600'
-                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                ↑ {selectedRoute.origin_name} → {selectedRoute.destination_name}
-              </button>
-              <button
-                type="button"
-                onClick={() => setDirectionType('from_destination')}
-                className={`py-2 px-2.5 rounded-xl border font-bold text-center cursor-pointer transition-colors ${
-                  directionType === 'from_destination'
-                    ? 'bg-teal-600 text-white border-teal-600'
-                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                ↓ {selectedRoute.destination_name} → {selectedRoute.origin_name}
-              </button>
+          <div className="bg-sky-50/70 border-2 border-sky-200 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-slate-500 font-semibold">Текущее направление:</div>
+              <div className="text-sm font-black text-slate-900">{currentDirectionLabel}</div>
             </div>
+
+            <button
+              type="button"
+              onClick={handleReverseRouteAndStops}
+              className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 active:bg-sky-800 text-white font-black flex items-center gap-1.5 shadow-2xs cursor-pointer transition"
+              title="Поменять направление на обратное и развернуть порядок выбранных адресов"
+            >
+              <span>⇄</span>
+              <span>Реверс (обратный маршрут + разворот адресов)</span>
+            </button>
           </div>
         )}
 
-        <label className="flex items-center gap-2 font-bold text-amber-800 bg-amber-50/70 border border-amber-200 rounded-xl px-3 py-2 cursor-pointer">
+        <label className="flex items-center gap-2 font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5 cursor-pointer">
           <input
             type="checkbox"
             checked={isExtra}
@@ -288,38 +315,28 @@ export const ShuttleRunFormModal: React.FC<ShuttleRunFormModalProps> = ({
           <span>⚡ Внеплановый / Доп. рейс по срочному запросу клиента</span>
         </label>
 
+        {/* Выбор, добавление и удаление адресных точек */}
         {selectedRoute?.has_stops && (
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+          <div className="bg-slate-50 border-2 border-slate-200 rounded-xl p-3 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-bold text-slate-800">
-                Нажмите адреса по порядку объезда ({selectedStops.length} выбрано):
+              <span className="font-black text-slate-800">
+                1. Справочник точек (нажмите, чтобы добавить/убрать):
               </span>
-              <div className="flex items-center gap-2">
-                {selectedStops.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={handleReverseStops}
-                    className="text-teal-700 hover:underline font-bold cursor-pointer"
-                  >
-                    ⇄ Развернуть порядок
-                  </button>
-                )}
-                {selectedStops.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedStops([])}
-                    className="text-slate-400 hover:text-rose-600 font-semibold cursor-pointer"
-                  >
-                    Сбросить
-                  </button>
-                )}
-              </div>
+              {selectedStops.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedStops([])}
+                  className="text-rose-600 hover:underline font-bold cursor-pointer"
+                >
+                  Очистить выбранные
+                </button>
+              )}
             </div>
 
             <div className="flex flex-wrap gap-1.5">
               {availableAddresses.length === 0 ? (
                 <span className="text-slate-400 italic">
-                  Добавьте первый адрес точки в поле ниже ↓
+                  В справочнике пока нет адресов — добавьте ниже ↓
                 </span>
               ) : (
                 availableAddresses.map((addr) => {
@@ -330,14 +347,14 @@ export const ShuttleRunFormModal: React.FC<ShuttleRunFormModalProps> = ({
                       key={addr}
                       type="button"
                       onClick={() => toggleStop(addr)}
-                      className={`px-2.5 py-1.5 rounded-lg border font-semibold flex items-center gap-1.5 cursor-pointer transition-all ${
+                      className={`px-2.5 py-1.5 rounded-lg border font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
                         active
-                          ? 'bg-teal-600 text-white border-teal-600 shadow-2xs'
-                          : 'bg-white text-slate-700 border-slate-200 hover:border-teal-300'
+                          ? 'bg-sky-600 text-white border-sky-700 shadow-2xs'
+                          : 'bg-white text-slate-700 border-slate-300 hover:border-sky-400'
                       }`}
                     >
                       {active && (
-                        <span className="px-1.5 rounded bg-white text-teal-900 font-mono font-black">
+                        <span className="px-1.5 rounded bg-white text-sky-900 font-mono font-black">
                           {idx + 1}
                         </span>
                       )}
@@ -348,7 +365,36 @@ export const ShuttleRunFormModal: React.FC<ShuttleRunFormModalProps> = ({
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 pt-1">
+            {/* Выбранный порядок следования с кнопкой удаления ✕ на каждой точке */}
+            {selectedStops.length > 0 && (
+              <div className="pt-2 border-t border-slate-200 space-y-1.5">
+                <div className="font-bold text-slate-600">
+                  2. Порядок объезда в этом рейсе ({selectedStops.length} точ.):
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedStops.map((st, idx) => (
+                    <span
+                      key={`${st}-${idx}`}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-sky-300 font-semibold text-slate-900"
+                    >
+                      <strong className="font-mono text-sky-700">Адрес {idx + 1}:</strong>
+                      <span>{st}</span>
+                      <button
+                        type="button"
+                        onClick={() => removeSelectedStopAt(idx)}
+                        title="Убрать эту точку из рейса"
+                        className="text-slate-400 hover:text-rose-600 font-black cursor-pointer ml-0.5"
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Добавление нового адреса прямо из окна рейса */}
+            <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center gap-2">
               <input
                 type="text"
                 value={newStopAddress}
@@ -356,19 +402,28 @@ export const ShuttleRunFormModal: React.FC<ShuttleRunFormModalProps> = ({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    void handleAddQuickStop();
+                    void handleAddStopFromInput();
                   }
                 }}
-                placeholder="+ Новый адрес в постоянный справочник..."
-                className="flex-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300"
+                placeholder="+ Вписать новый адрес точки..."
+                className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg bg-white border border-slate-300"
               />
+              <label className="flex items-center gap-1 text-slate-600 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={saveNewStopToDir}
+                  onChange={(e) => setSaveNewStopToDir(e.target.checked)}
+                  className="accent-sky-600"
+                />
+                <span>сохранить в постоянные</span>
+              </label>
               <button
                 type="button"
                 disabled={addingStop}
-                onClick={handleAddQuickStop}
-                className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 font-bold cursor-pointer"
+                onClick={handleAddStopFromInput}
+                className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 font-black cursor-pointer"
               >
-                + В справочник
+                + Добавить адрес
               </button>
             </div>
           </div>
@@ -379,12 +434,12 @@ export const ShuttleRunFormModal: React.FC<ShuttleRunFormModalProps> = ({
             type="text"
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            placeholder="Комментарий (опционально)..."
+            placeholder="Примечание (опционально)..."
             className="px-2.5 py-1.5 rounded-lg border border-slate-300"
           />
 
           <div className="flex items-center justify-end gap-2">
-            <label className="flex items-center gap-1.5 text-slate-600 cursor-pointer">
+            <label className="flex items-center gap-1.5 text-slate-600 font-semibold cursor-pointer">
               <input
                 type="checkbox"
                 checked={useManualPay}
@@ -411,17 +466,17 @@ export const ShuttleRunFormModal: React.FC<ShuttleRunFormModalProps> = ({
           </div>
         </div>
 
-        {/* Живое превью строки для отчёта */}
-        <div className="bg-slate-100 border border-slate-200 rounded-xl p-2.5 space-y-1">
-          <div className="text-slate-500 font-semibold">Строка в отчёт заказчику:</div>
-          <div className="font-bold text-slate-800 leading-snug">
+        {/* Живое превью строки для счёта */}
+        <div className="bg-slate-100 border border-slate-200 rounded-xl p-2.5 space-y-0.5">
+          <div className="text-slate-500 font-semibold">Итоговая строка для отчёта / счёта:</div>
+          <div className="font-bold text-slate-900 leading-snug">
             {formatIsoDateShortRu(workDate)} {previewLine}
           </div>
         </div>
 
         <div className="flex items-center justify-between pt-2 border-t border-slate-200">
           <div>
-            <span className="text-slate-500">Начисление водителю (100%): </span>
+            <span className="text-slate-500">Сумма рейса (100% водителю): </span>
             <span className="text-base font-black text-emerald-700">
               <Money amount={calculated.driverAmount} />
             </span>
@@ -431,7 +486,7 @@ export const ShuttleRunFormModal: React.FC<ShuttleRunFormModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-3 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold cursor-pointer"
+              className="px-3 py-2 rounded-xl border border-slate-300 text-slate-600 font-bold cursor-pointer"
             >
               Отмена
             </button>
@@ -440,7 +495,7 @@ export const ShuttleRunFormModal: React.FC<ShuttleRunFormModalProps> = ({
               disabled={saving}
               className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-black disabled:opacity-50 cursor-pointer"
             >
-              {saving ? 'Сохранение...' : 'Сохранить в табель'}
+              {saving ? 'Сохранение...' : 'Сохранить рейс'}
             </button>
           </div>
         </div>

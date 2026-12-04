@@ -101,7 +101,7 @@ export const shuttleReportQuerySchema = z.object({
   driver_id: z.string().uuid().optional(),
   route_id: z.string().uuid().optional(),
   counterparty_id: z.string().uuid().optional(),
-  billing_filter: z.enum(['all', 'external_only', 'unbilled_only']).default('all'),
+  billing_filter: z.enum(['all', 'external_only', 'internal_only', 'unbilled_only']).default('all'),
 });
 
 export type ShuttleReportQuery = z.infer<typeof shuttleReportQuerySchema>;

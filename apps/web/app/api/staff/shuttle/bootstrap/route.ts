@@ -13,6 +13,10 @@ export const GET = createWebApiHandler(
   async ({ auth, query }) => {
     const supabase = createAdminClient();
     const data = await getShuttleBootstrap(supabase, auth.organizationId, query);
-    return NextResponse.json(data);
+    const organizationLabel = auth.orgSettings.branding?.short_name || auth.organizationName;
+    return NextResponse.json({
+      ...data,
+      organization_name: organizationLabel,
+    });
   },
 );

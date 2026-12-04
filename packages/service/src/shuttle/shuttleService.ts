@@ -43,6 +43,8 @@ export interface ShuttleLogRecord {
   driver_name: string | null;
   route_id: string;
   route_name: string | null;
+  route_origin_name: string | null;
+  route_destination_name: string | null;
   counterparty_id: string | null;
   counterparty_name: string | null;
   is_internal: boolean;
@@ -146,10 +148,18 @@ export async function resolvePayrollDriverCategoryId(
   return resolveOrganizationFinanceIds(orgSettings).payrollDriverCat;
 }
 
+export interface RouteLookupMeta {
+  name: string;
+  origin_name: string;
+  destination_name: string;
+  counterparty_id: string | null;
+}
+
 export function mapLogRow(
   row: RawShuttleLogRow,
   maps: {
     routeNames: Map<string, string>;
+    routeMeta?: Map<string, RouteLookupMeta>;
     driverNames: Map<string, string>;
     counterpartyNames: Map<string, string>;
     settledTxIds: Set<string>;
@@ -167,17 +177,21 @@ export function mapLogRow(
       ? row.invoice_status
       : 'unbilled';
 
+  const rMeta = maps.routeMeta?.get(row.route_id);
+  const effectiveCpId =
+    row.counterparty_id ?? (!row.is_internal ? (rMeta?.counterparty_id ?? null) : null);
+
   return {
     id: row.id,
     organization_id: row.organization_id,
     driver_id: row.driver_id,
     driver_name: maps.driverNames.get(row.driver_id) ?? null,
     route_id: row.route_id,
-    route_name: maps.routeNames.get(row.route_id) ?? null,
-    counterparty_id: row.counterparty_id,
-    counterparty_name: row.counterparty_id
-      ? (maps.counterpartyNames.get(row.counterparty_id) ?? null)
-      : null,
+    route_name: rMeta?.name ?? maps.routeNames.get(row.route_id) ?? null,
+    route_origin_name: rMeta?.origin_name ?? null,
+    route_destination_name: rMeta?.destination_name ?? null,
+    counterparty_id: effectiveCpId,
+    counterparty_name: effectiveCpId ? (maps.counterpartyNames.get(effectiveCpId) ?? null) : null,
     is_internal: row.is_internal,
     work_date: row.work_date,
     direction_type: dir,
@@ -286,8 +300,18 @@ export async function getShuttleBootstrap(
   }
 
   const routeNames = new Map<string, string>();
-  const routes: ShuttleRouteRecord[] = ((routesRes.data ?? []) as RawShuttleRouteRow[]).map((r) => {
+  const routeMeta = new Map<string, RouteLookupMeta>();
+  // Подгружаем в том числе архивные маршруты для исторических логов
+  for (const r of (routesRes.data ?? []) as RawShuttleRouteRow[]) {
     routeNames.set(r.id, r.name);
+    routeMeta.set(r.id, {
+      name: r.name,
+      origin_name: r.origin_name,
+      destination_name: r.destination_name,
+      counterparty_id: r.counterparty_id,
+    });
+  }
+  const routes: ShuttleRouteRecord[] = ((routesRes.data ?? []) as RawShuttleRouteRow[]).map((r) => {
     return {
       id: r.id,
       organization_id: r.organization_id,
@@ -329,7 +353,7 @@ export async function getShuttleBootstrap(
   }
 
   const logs = rawLogs.map((row) =>
-    mapLogRow(row, { routeNames, driverNames, counterpartyNames, settledTxIds }),
+    mapLogRow(row, { routeNames, routeMeta, driverNames, counterpartyNames, settledTxIds }),
   );
 
   return {
@@ -461,6 +485,33 @@ export async function updateShuttleRoute(
     .eq('organization_id', organizationId);
 
   if (error) throw new ApiError(500, error.message);
+
+  // Синхронизируем плательщика для ещё не выставленных рейсов этого маршрута
+  if (input.is_internal !== undefined || input.counterparty_id !== undefined) {
+    const logPatch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (input.is_internal === true) {
+      logPatch.is_internal = true;
+      logPatch.counterparty_id = null;
+      logPatch.invoice_status = 'not_billable';
+      logPatch.client_amount = '0.00';
+    } else if (input.is_internal === false) {
+      logPatch.is_internal = false;
+      logPatch.invoice_status = 'unbilled';
+      if (input.counterparty_id !== undefined) {
+        logPatch.counterparty_id = input.counterparty_id;
+      }
+    } else if (input.counterparty_id !== undefined) {
+      logPatch.counterparty_id = input.counterparty_id;
+    }
+
+    await supabase
+      .from('shuttle_logs')
+      .update(logPatch)
+      .eq('organization_id', organizationId)
+      .eq('route_id', routeId)
+      .neq('lifecycle_status', 'cancelled')
+      .in('invoice_status', ['unbilled', 'not_billable']);
+  }
 }
 
 export async function addShuttleRouteStop(

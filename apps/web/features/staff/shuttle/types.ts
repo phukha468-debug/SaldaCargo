@@ -32,6 +32,8 @@ export interface ShuttleLogDto {
   driver_name: string | null;
   route_id: string;
   route_name: string | null;
+  route_origin_name: string | null;
+  route_destination_name: string | null;
   counterparty_id: string | null;
   counterparty_name: string | null;
   is_internal: boolean;
@@ -64,6 +66,7 @@ export interface ShuttleBootstrapResponse {
   routes: ShuttleRouteDto[];
   counterparties: CounterpartyOption[];
   logs: ShuttleLogDto[];
+  organization_name?: string;
 }
 
 export interface ShuttleReportResponse {
@@ -83,4 +86,24 @@ export function formatIsoDateShortRu(isoDate: string): string {
   const parts = isoDate.split('-');
   if (parts.length !== 3) return isoDate;
   return `${parts[2]}.${parts[1]}.${parts[0]}`;
+}
+
+export function formatLogDirectionTitle(
+  log: ShuttleLogDto,
+  routeLookup?: Map<string, ShuttleRouteDto>,
+): string {
+  const rt = routeLookup?.get(log.route_id);
+  const origin = log.route_origin_name || rt?.origin_name;
+  const dest = log.route_destination_name || rt?.destination_name;
+
+  if (origin && dest) {
+    if (log.direction_type === 'single' || (rt && !rt.has_stops)) {
+      return `${origin} ↔ ${dest}`;
+    }
+    return log.direction_type === 'from_destination'
+      ? `${dest} → ${origin}`
+      : `${origin} → ${dest}`;
+  }
+
+  return log.route_name || log.formatted_line;
 }

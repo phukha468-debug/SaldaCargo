@@ -23,6 +23,7 @@ import {
   toMoneyStr,
   type RawShuttleLogRow,
   type RawShuttleRouteRow,
+  type RouteLookupMeta,
   type ShuttleLogRecord,
 } from './shuttleService';
 
@@ -447,21 +448,35 @@ export async function getShuttleReport(
   if (query.counterparty_id) q = q.eq('counterparty_id', query.counterparty_id);
   if (query.billing_filter === 'external_only') {
     q = q.eq('is_internal', false);
+  } else if (query.billing_filter === 'internal_only') {
+    q = q.eq('is_internal', true);
   } else if (query.billing_filter === 'unbilled_only') {
     q = q.eq('is_internal', false).eq('invoice_status', 'unbilled');
   }
 
   const [{ data: logsData, error }, { data: routesData }, { data: cpsData }] = await Promise.all([
     q,
-    supabase.from('shuttle_routes').select('id, name').eq('organization_id', organizationId),
+    supabase
+      .from('shuttle_routes')
+      .select('id, name, origin_name, destination_name, counterparty_id')
+      .eq('organization_id', organizationId),
     supabase.from('counterparties').select('id, name').eq('organization_id', organizationId),
   ]);
 
   if (error) throw new ApiError(500, error.message);
 
   const routeNames = new Map<string, string>();
+  const routeMeta = new Map<string, RouteLookupMeta>();
   for (const r of routesData ?? []) {
-    if (typeof r.id === 'string' && typeof r.name === 'string') routeNames.set(r.id, r.name);
+    if (typeof r.id === 'string' && typeof r.name === 'string') {
+      routeNames.set(r.id, r.name);
+      routeMeta.set(r.id, {
+        name: r.name,
+        origin_name: typeof r.origin_name === 'string' ? r.origin_name : '',
+        destination_name: typeof r.destination_name === 'string' ? r.destination_name : '',
+        counterparty_id: typeof r.counterparty_id === 'string' ? r.counterparty_id : null,
+      });
+    }
   }
   const counterpartyNames = new Map<string, string>();
   for (const c of cpsData ?? []) {
@@ -471,6 +486,7 @@ export async function getShuttleReport(
   const items = ((logsData ?? []) as RawShuttleLogRow[]).map((row) =>
     mapLogRow(row, {
       routeNames,
+      routeMeta,
       driverNames: new Map(),
       counterpartyNames,
       settledTxIds: new Set(),
