@@ -10,6 +10,7 @@ import {
 } from './calculator';
 import type {
   BillShuttleLogsInput,
+  BulkCancelShuttleLogsInput,
   CancelShuttleLogInput,
   CreateShuttleLogInput,
   ShuttleDirection,
@@ -629,5 +630,259 @@ export async function billShuttleLogsToReceivable(
     billed_runs_count: rows.length,
     total_amount: totalAmount,
     description,
+  };
+}
+
+export interface UnbillShuttleLogResult {
+  unbilled_count: number;
+  deleted_receivable_id: string | null;
+}
+
+/**
+ * Отозвать выставленный счёт по рейсу (и всем рейсам, привязанным к тому же счёту в manual_receivables).
+ * Если долг в Дебиторке ещё не погашен (settled = false), запись удаляется из manual_receivables.
+ * Если долг уже удалён ранее вручную, статус рейса всё равно сбрасывается на unbilled.
+ */
+export async function unbillShuttleLog(
+  supabase: SupabaseClient,
+  organizationId: string,
+  logId: string,
+): Promise<UnbillShuttleLogResult> {
+  const { data: existingData } = await supabase
+    .from('shuttle_logs')
+    .select('*')
+    .eq('id', logId)
+    .eq('organization_id', organizationId)
+    .maybeSingle();
+
+  if (!existingData) {
+    throw new ApiError(404, 'Запись рейса не найдена');
+  }
+
+  const existing = existingData as RawShuttleLogRow;
+  if (existing.invoice_status !== 'billed' && existing.invoice_status !== 'paid') {
+    return { unbilled_count: 0, deleted_receivable_id: null };
+  }
+
+  const nowIso = new Date().toISOString();
+  let deletedReceivableId: string | null = null;
+
+  if (existing.receivable_id) {
+    const { data: rec } = await supabase
+      .from('manual_receivables')
+      .select('id, settled')
+      .eq('id', existing.receivable_id)
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+
+    if (rec?.settled === true) {
+      throw new ApiError(
+        400,
+        'Счёт по этому рейсу уже погашен в Дебиторке. Сначала отмените оплату в разделе «Дебиторка».',
+      );
+    }
+
+    if (rec) {
+      const { error: delErr } = await supabase
+        .from('manual_receivables')
+        .delete()
+        .eq('id', existing.receivable_id)
+        .eq('organization_id', organizationId)
+        .eq('settled', false);
+
+      if (delErr) {
+        throw new ApiError(500, `Ошибка удаления счёта из Дебиторки: ${delErr.message}`);
+      }
+      deletedReceivableId = existing.receivable_id;
+    }
+
+    const { data: updatedRows, error: updErr } = await supabase
+      .from('shuttle_logs')
+      .update({
+        invoice_status: 'unbilled',
+        receivable_id: null,
+        updated_at: nowIso,
+      })
+      .eq('organization_id', organizationId)
+      .eq('receivable_id', existing.receivable_id)
+      .select('id');
+
+    if (updErr) {
+      throw new ApiError(500, `Ошибка разблокировки рейсов: ${updErr.message}`);
+    }
+
+    return {
+      unbilled_count: (updatedRows ?? []).length,
+      deleted_receivable_id: deletedReceivableId,
+    };
+  }
+
+  // receivable_id уже null (например, долг удалили ранее вручную в Дебиторке)
+  const nextStatus = existing.is_internal ? 'not_billable' : 'unbilled';
+  const { error: singleUpdErr } = await supabase
+    .from('shuttle_logs')
+    .update({
+      invoice_status: nextStatus,
+      receivable_id: null,
+      updated_at: nowIso,
+    })
+    .eq('id', logId)
+    .eq('organization_id', organizationId);
+
+  if (singleUpdErr) {
+    throw new ApiError(500, `Ошибка разблокировки рейса: ${singleUpdErr.message}`);
+  }
+
+  return {
+    unbilled_count: 1,
+    deleted_receivable_id: null,
+  };
+}
+
+export interface BulkCancelShuttleLogsResult {
+  cancelled_count: number;
+  unbilled_receivables_count: number;
+  skipped_count: number;
+}
+
+/**
+ * Массовая мягкая отмена рейсов водителя за выбранный период (день или месяц).
+ * Если include_billed = true — сначала безопасно отзывает неоплаченные счета в Дебиторке.
+ * Рейсы с уже выплаченной ЗП или оплаченным счётом пропускаются (skipped_count).
+ */
+export async function bulkCancelShuttleLogs(
+  supabase: SupabaseClient,
+  organizationId: string,
+  input: BulkCancelShuttleLogsInput,
+): Promise<BulkCancelShuttleLogsResult> {
+  const { data: logsData, error: fetchErr } = await supabase
+    .from('shuttle_logs')
+    .select('*')
+    .eq('organization_id', organizationId)
+    .eq('driver_id', input.driver_id)
+    .neq('lifecycle_status', 'cancelled')
+    .gte('work_date', input.date_from)
+    .lte('work_date', input.date_to);
+
+  if (fetchErr) {
+    throw new ApiError(500, fetchErr.message);
+  }
+
+  const rows = (logsData ?? []) as RawShuttleLogRow[];
+  if (rows.length === 0) {
+    return { cancelled_count: 0, unbilled_receivables_count: 0, skipped_count: 0 };
+  }
+
+  // 1. При необходимости отзываем неоплаченные счета по этим рейсам
+  const unbilledReceivableIds = new Set<string>();
+  const lockedReceivableIds = new Set<string>();
+  const unbilledLogIds = new Set<string>();
+
+  if (input.include_billed) {
+    for (const row of rows) {
+      if (row.invoice_status !== 'billed' && row.invoice_status !== 'paid') continue;
+      if (row.receivable_id && unbilledReceivableIds.has(row.receivable_id)) {
+        unbilledLogIds.add(row.id);
+        continue;
+      }
+      if (row.receivable_id && lockedReceivableIds.has(row.receivable_id)) {
+        continue;
+      }
+      try {
+        const res = await unbillShuttleLog(supabase, organizationId, row.id);
+        if (res.deleted_receivable_id) {
+          unbilledReceivableIds.add(res.deleted_receivable_id);
+        }
+        unbilledLogIds.add(row.id);
+      } catch {
+        if (row.receivable_id) {
+          lockedReceivableIds.add(row.receivable_id);
+        }
+      }
+    }
+  }
+
+  // 2. Проверяем выплаченную ЗП одним запросом
+  const txIds = rows
+    .map((r) => r.payroll_transaction_id)
+    .filter((id): id is string => typeof id === 'string' && id.length > 0);
+
+  const settledTxIds = new Set<string>();
+  if (txIds.length > 0) {
+    const { data: txRows } = await supabase
+      .from('transactions')
+      .select('id, settlement_status')
+      .eq('organization_id', organizationId)
+      .in('id', txIds);
+
+    for (const t of txRows ?? []) {
+      if (t.settlement_status === 'completed') {
+        settledTxIds.add(String(t.id));
+      }
+    }
+  }
+
+  // 3. Фильтруем, какие рейсы можно мягко отменить
+  const cancelLogIds: string[] = [];
+  const cancelTxIds: string[] = [];
+  let skippedCount = 0;
+
+  for (const row of rows) {
+    const stillBilled =
+      (row.invoice_status === 'billed' || row.invoice_status === 'paid') &&
+      !unbilledLogIds.has(row.id);
+    const payrollSettled = Boolean(
+      row.payroll_transaction_id && settledTxIds.has(row.payroll_transaction_id),
+    );
+
+    if (stillBilled || payrollSettled) {
+      skippedCount += 1;
+      continue;
+    }
+
+    cancelLogIds.push(row.id);
+    if (row.payroll_transaction_id) {
+      cancelTxIds.push(row.payroll_transaction_id);
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+
+  if (cancelTxIds.length > 0) {
+    const { error: txCancelErr } = await supabase
+      .from('transactions')
+      .update({
+        lifecycle_status: 'cancelled',
+        cancelled_reason: input.cancelled_reason,
+        updated_at: nowIso,
+      })
+      .eq('organization_id', organizationId)
+      .in('id', cancelTxIds);
+
+    if (txCancelErr) {
+      throw new ApiError(500, `Ошибка отмены начислений ЗП: ${txCancelErr.message}`);
+    }
+  }
+
+  if (cancelLogIds.length > 0) {
+    const { error: logCancelErr } = await supabase
+      .from('shuttle_logs')
+      .update({
+        lifecycle_status: 'cancelled',
+        cancelled_reason: input.cancelled_reason,
+        updated_at: nowIso,
+      })
+      .eq('organization_id', organizationId)
+      .in('id', cancelLogIds);
+
+    if (logCancelErr) {
+      throw new ApiError(500, `Ошибка отмены рейсов: ${logCancelErr.message}`);
+    }
+  }
+
+  return {
+    cancelled_count: cancelLogIds.length,
+    unbilled_receivables_count: unbilledReceivableIds.size,
+    skipped_count: skippedCount,
   };
 }

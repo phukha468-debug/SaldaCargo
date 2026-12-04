@@ -7,6 +7,8 @@ import {
   createShuttleLog,
   cancelShuttleLog,
   billShuttleLogsToReceivable,
+  unbillShuttleLog,
+  bulkCancelShuttleLogs,
 } from '../shuttle';
 
 const ORG_ID = '11111111-1111-4111-8111-111111111111';
@@ -32,6 +34,7 @@ function createInMemorySupabase(seed: Record<string, RowRecord[]>) {
     from(table: string) {
       const filters: Array<(row: RowRecord) => boolean> = [];
       let pendingUpdate: RowRecord | null = null;
+      let pendingDelete = false;
       let insertedRow: RowRecord | null = null;
 
       const applyFilters = () => (db[table] ?? []).filter((r) => filters.every((fn) => fn(r)));
@@ -89,6 +92,10 @@ function createInMemorySupabase(seed: Record<string, RowRecord[]>) {
           pendingUpdate = patch;
           return chain;
         },
+        delete() {
+          pendingDelete = true;
+          return chain;
+        },
         maybeSingle: async () => {
           if (insertedRow) return { data: insertedRow, error: null };
           const rows = applyFilters();
@@ -106,7 +113,10 @@ function createInMemorySupabase(seed: Record<string, RowRecord[]>) {
         },
         then(resolve: (val: { data: RowRecord[]; error: null }) => void) {
           const rows = applyFilters();
-          if (pendingUpdate) {
+          if (pendingDelete) {
+            const toRemove = new Set(rows);
+            db[table] = (db[table] ?? []).filter((r) => !toRemove.has(r));
+          } else if (pendingUpdate) {
             for (const r of rows) Object.assign(r, pendingUpdate);
           }
           resolve({ data: rows, error: null });
@@ -387,5 +397,107 @@ describe('Shuttle service mutations, payroll sync, soft-delete and receivables',
         idempotency_key: 'cccccccc-1111-4111-8111-111111111111',
       }),
     ).rejects.toThrow();
+  });
+
+  it('unbills an unpaid receivable and unlocks all linked logs, while blocking settled receivables', async () => {
+    const sb = createInMemorySupabase(baseSeed());
+
+    const run1 = await createShuttleLog(sb, ORG_ID, ADMIN_ID, {
+      driver_id: DRIVER_ID,
+      route_id: ROUTE_EXTERNAL_ID,
+      work_date: '2026-11-01',
+      direction_type: 'to_destination',
+      is_extra: false,
+      stops: ['Точка 1', 'Точка 2'],
+      idempotency_key: 'dddddddd-1111-4111-8111-111111111111',
+    });
+
+    const run2 = await createShuttleLog(sb, ORG_ID, ADMIN_ID, {
+      driver_id: DRIVER_ID,
+      route_id: ROUTE_EXTERNAL_ID,
+      work_date: '2026-11-02',
+      direction_type: 'from_destination',
+      is_extra: false,
+      stops: ['Точка 2', 'Точка 1'],
+      idempotency_key: 'dddddddd-2222-4222-8222-222222222222',
+    });
+
+    const billed = await billShuttleLogsToReceivable(sb, ORG_ID, ADMIN_ID, {
+      log_ids: [run1.log.id, run2.log.id],
+      counterparty_id: CLIENT_ID,
+      invoice_date: '2026-11-03',
+    });
+
+    expect(sb.db.manual_receivables).toHaveLength(1);
+
+    // Если долг уже погашен, отзыв блокируется
+    if (sb.db.manual_receivables?.[0]) {
+      sb.db.manual_receivables[0].settled = true;
+    }
+    await expect(unbillShuttleLog(sb, ORG_ID, run1.log.id)).rejects.toThrow(/уже погашен/);
+
+    // Возвращаем settled = false и отзываем счёт
+    if (sb.db.manual_receivables?.[0]) {
+      sb.db.manual_receivables[0].settled = false;
+    }
+    const unbillRes = await unbillShuttleLog(sb, ORG_ID, run1.log.id);
+    expect(unbillRes.deleted_receivable_id).toBe(billed.receivable_id);
+    expect(unbillRes.unbilled_count).toBe(2);
+    expect(sb.db.manual_receivables).toHaveLength(0);
+    expect(sb.db.shuttle_logs?.every((r) => r.invoice_status === 'unbilled')).toBe(true);
+    expect(sb.db.shuttle_logs?.every((r) => r.receivable_id === null)).toBe(true);
+  });
+
+  it('bulk cancels a period including unpaid billed logs and skips payroll-settled logs', async () => {
+    const sb = createInMemorySupabase(baseSeed());
+
+    const runNov1 = await createShuttleLog(sb, ORG_ID, ADMIN_ID, {
+      driver_id: DRIVER_ID,
+      route_id: ROUTE_EXTERNAL_ID,
+      work_date: '2026-11-01',
+      direction_type: 'to_destination',
+      is_extra: false,
+      stops: ['А'],
+      idempotency_key: 'eeeeeeee-1111-4111-8111-111111111111',
+    });
+
+    const runNov2 = await createShuttleLog(sb, ORG_ID, ADMIN_ID, {
+      driver_id: DRIVER_ID,
+      route_id: ROUTE_INTERNAL_ID,
+      work_date: '2026-11-02',
+      direction_type: 'single',
+      is_extra: false,
+      stops: [],
+      idempotency_key: 'eeeeeeee-2222-4222-8222-222222222222',
+    });
+
+    await billShuttleLogsToReceivable(sb, ORG_ID, ADMIN_ID, {
+      log_ids: [runNov1.log.id],
+      counterparty_id: CLIENT_ID,
+      invoice_date: '2026-11-03',
+    });
+
+    // Помечаем ЗП по runNov2 как уже выплаченную
+    const tx2 = sb.db.transactions?.find((t) => t.id === runNov2.log.payroll_transaction_id);
+    if (tx2) tx2.settlement_status = 'completed';
+
+    const bulkRes = await bulkCancelShuttleLogs(sb, ORG_ID, {
+      driver_id: DRIVER_ID,
+      date_from: '2026-11-01',
+      date_to: '2026-11-30',
+      include_billed: true,
+      cancelled_reason: 'Ошибочно заполнен ноябрь',
+    });
+
+    expect(bulkRes.unbilled_receivables_count).toBe(1);
+    expect(bulkRes.cancelled_count).toBe(1);
+    expect(bulkRes.skipped_count).toBe(1);
+    expect(sb.db.manual_receivables).toHaveLength(0);
+    expect(sb.db.shuttle_logs?.find((r) => r.id === runNov1.log.id)?.lifecycle_status).toBe(
+      'cancelled',
+    );
+    expect(sb.db.shuttle_logs?.find((r) => r.id === runNov2.log.id)?.lifecycle_status).toBe(
+      'approved',
+    );
   });
 });

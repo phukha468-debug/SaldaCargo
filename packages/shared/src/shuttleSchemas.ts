@@ -114,3 +114,24 @@ export const billShuttleLogsSchema = z.object({
 });
 
 export type BillShuttleLogsInput = z.infer<typeof billShuttleLogsSchema>;
+
+export const unbillShuttleLogSchema = z.object({
+  reason: z.string().trim().min(1).max(300).default('Отзыв счёта администратором в табеле'),
+});
+
+export type UnbillShuttleLogInput = z.infer<typeof unbillShuttleLogSchema>;
+
+export const bulkCancelShuttleLogsSchema = z.object({
+  driver_id: z.string().uuid(),
+  date_from: isoDateSchema,
+  date_to: isoDateSchema,
+  include_billed: z.boolean().default(false),
+  cancelled_reason: z
+    .string()
+    .trim()
+    .min(1)
+    .max(300)
+    .default('Очистка периода администратором в табеле'),
+});
+
+export type BulkCancelShuttleLogsInput = z.infer<typeof bulkCancelShuttleLogsSchema>;

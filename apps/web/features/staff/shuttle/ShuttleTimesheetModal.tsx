@@ -286,6 +286,90 @@ export const ShuttleTimesheetModal: React.FC<ShuttleTimesheetModalProps> = ({
     }
   };
 
+  const handleUnbillLog = async (log: ShuttleLogDto) => {
+    const confirmed = window.confirm(
+      'Отозвать выставленный счёт из Дебиторки и разблокировать все рейсы этого счёта для редактирования/удаления?',
+    );
+    if (!confirmed) return;
+    setActionError('');
+    try {
+      const res = await fetch(`/api/staff/shuttle/logs/${log.id}/unbill`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reason: 'Отзыв счёта администратором в табеле развозки',
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error || 'Ошибка отзыва счёта');
+      await fetchBootstrap();
+      onSaved?.();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Ошибка отзыва счёта');
+    }
+  };
+
+  const handleBulkCancel = async (scope: 'day' | 'month') => {
+    const targetLogs = scope === 'day' ? selectedDayLogs : monthLogs;
+    if (targetLogs.length === 0) return;
+
+    const lastDayOfMonth = new Date(year, month, 0).getDate();
+    const dateFrom =
+      scope === 'day' ? selectedDate : `${year}-${String(month).padStart(2, '0')}-01`;
+    const dateTo =
+      scope === 'day'
+        ? selectedDate
+        : `${year}-${String(month).padStart(2, '0')}-${String(lastDayOfMonth).padStart(2, '0')}`;
+
+    const hasBilled = targetLogs.some((l) => l.invoice_status === 'billed');
+    const periodLabel =
+      scope === 'day'
+        ? `за ${formatIsoDateShortRu(selectedDate)}`
+        : `за ${MONTH_NAMES[month - 1]} ${year}`;
+
+    const confirmed = window.confirm(
+      `Удалить все рейсы (${targetLogs.length} шт.) ${periodLabel}?${
+        hasBilled
+          ? '\n\nНеоплаченные счета по этим рейсам будут автоматически отозваны из Дебиторки.'
+          : ''
+      }\nРейсы с уже выплаченной ЗП или оплаченным счётом останутся нетронутыми.`,
+    );
+    if (!confirmed) return;
+
+    setActionError('');
+    try {
+      const res = await fetch('/api/staff/shuttle/logs/bulk-cancel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          driver_id: user.id,
+          date_from: dateFrom,
+          date_to: dateTo,
+          include_billed: true,
+          cancelled_reason:
+            scope === 'day'
+              ? `Очистка дня ${formatIsoDateShortRu(selectedDate)} администратором`
+              : `Очистка месяца ${MONTH_NAMES[month - 1]} ${year} администратором`,
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        cancelled_count?: number;
+        skipped_count?: number;
+      };
+      if (!res.ok) throw new Error(data.error || 'Ошибка очистки рейсов');
+      if ((data.skipped_count ?? 0) > 0) {
+        setActionError(
+          `Удалено рейсов: ${data.cancelled_count ?? 0}. Пропущено (оплачен счёт или выплачена ЗП): ${data.skipped_count}.`,
+        );
+      }
+      await fetchBootstrap();
+      onSaved?.();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Ошибка очистки рейсов');
+    }
+  };
+
   const toggleExpandLog = (id: string) => {
     setExpandedLogIds((prev) => {
       const next = new Set(prev);
@@ -407,6 +491,16 @@ export const ShuttleTimesheetModal: React.FC<ShuttleTimesheetModalProps> = ({
                 <Money amount={monthDriverTotal} />
               </strong>
             </span>
+            {monthLogs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => handleBulkCancel('month')}
+                title="Удалить все рейсы за выбранный месяц (неоплаченные счета будут отозваны)"
+                className="px-2 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 border border-rose-400/40 font-bold cursor-pointer transition"
+              >
+                🗑 Очистить мес.
+              </button>
+            )}
           </div>
         </div>
 
@@ -586,6 +680,17 @@ export const ShuttleTimesheetModal: React.FC<ShuttleTimesheetModalProps> = ({
                         {pill.label}
                       </button>
                     ))}
+
+                    {selectedDayLogs.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleBulkCancel('day')}
+                        title="Удалить все рейсы за выбранный день (неоплаченные счета будут отозваны)"
+                        className="px-2 py-0.5 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-bold cursor-pointer transition"
+                      >
+                        🗑 Очистить день
+                      </button>
+                    )}
                   </div>
 
                   {/* Компактные кнопки добавления рейсов в выбранный день */}
@@ -762,9 +867,14 @@ export const ShuttleTimesheetModal: React.FC<ShuttleTimesheetModalProps> = ({
                                         ✓ Выпл.
                                       </span>
                                     ) : log.invoice_status === 'billed' ? (
-                                      <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 font-bold">
-                                        В счёте
-                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleUnbillLog(log)}
+                                        title="Нажмите, чтобы отозвать неоплаченный счёт из Дебиторки и разблокировать рейсы"
+                                        className="px-1.5 py-0.5 rounded bg-sky-100 hover:bg-rose-100 text-sky-800 hover:text-rose-800 border border-sky-300 hover:border-rose-300 font-bold cursor-pointer transition"
+                                      >
+                                        В счёте ↩
+                                      </button>
                                     ) : (
                                       <>
                                         <button

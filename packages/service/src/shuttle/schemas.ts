@@ -10,6 +10,8 @@ export {
   shuttleBootstrapQuerySchema,
   shuttleReportQuerySchema,
   billShuttleLogsSchema,
+  unbillShuttleLogSchema,
+  bulkCancelShuttleLogsSchema,
   type ShuttleDirection,
   type ShuttleInvoiceStatus,
   type CreateShuttleRouteInput,
@@ -21,4 +23,6 @@ export {
   type ShuttleBootstrapQuery,
   type ShuttleReportQuery,
   type BillShuttleLogsInput,
+  type UnbillShuttleLogInput,
+  type BulkCancelShuttleLogsInput,
 } from '@saldacargo/shared';

@@ -104,6 +104,16 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ manu
   const { manualId } = await params;
   const supabase = createAdminClient();
 
+  // Разблокируем рейсы развозки, если этот долг был выставлен из табеля развозки
+  await (supabase as any)
+    .from('shuttle_logs')
+    .update({
+      invoice_status: 'unbilled',
+      receivable_id: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('receivable_id', manualId);
+
   const { error } = await (supabase as any)
     .from('manual_receivables')
     .delete()
