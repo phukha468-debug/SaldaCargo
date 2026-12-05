@@ -121,7 +121,7 @@ export function formatShuttleRouteLine(input: FormatShuttleRouteLineInput): stri
 
   const addressesBlock =
     cleanStops.length > 0
-      ? ` (${cleanStops.map((addr, idx) => `Адрес ${idx + 1}: ${addr}`).join(', ')})`
+      ? ` (${cleanStops.map((addr, idx) => `${idx + 1}: ${addr}`).join(', ')})`
       : '';
 
   const extraSuffix = input.isExtra ? ' [Доп. рейс]' : '';
@@ -173,8 +173,9 @@ export function buildFormattedShuttleReportText(items: ShuttleReportLineItem[]):
     const dateRu = formatIsoDateRu(item.workDate);
     const prefix = item.workDate !== prevDate ? `${dateRu} ` : '           ';
     prevDate = item.workDate;
+    const compactLine = item.formattedLine.replace(/Адрес\s+(\d+:)/g, '$1');
     const notePart = item.notes?.trim() ? ` (${item.notes.trim()})` : '';
-    lines.push(`${prefix}${item.formattedLine}${notePart} — ${formatMoneyDisplayRu(item.amount)}`);
+    lines.push(`${prefix}${compactLine}${notePart}`);
   }
 
   const totalMoney = sumMoneyStrings(sorted.map((i) => i.amount));

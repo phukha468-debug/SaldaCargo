@@ -185,7 +185,7 @@ describe('Shuttle calculator and invoice line formatting', () => {
     expect(res.driverAmount).toBe('2800.50');
   });
 
-  it('formats route direction and ordered addresses (Адрес 1..N) accurately', () => {
+  it('formats route direction and ordered addresses (1..N) compactly for invoices', () => {
     const fromMine = formatShuttleRouteLine({
       originName: 'Пункт А',
       destinationName: 'Объект Б',
@@ -194,9 +194,7 @@ describe('Shuttle calculator and invoice line formatting', () => {
       stops: ['Улица 1', 'Улица 2', 'Улица 3', 'Улица 4'],
       isExtra: false,
     });
-    expect(fromMine).toBe(
-      'Объект Б — Пункт А (Адрес 1: Улица 1, Адрес 2: Улица 2, Адрес 3: Улица 3, Адрес 4: Улица 4)',
-    );
+    expect(fromMine).toBe('Объект Б — Пункт А (1: Улица 1, 2: Улица 2, 3: Улица 3, 4: Улица 4)');
 
     const toMine = formatShuttleRouteLine({
       originName: 'Пункт А',
@@ -206,14 +204,21 @@ describe('Shuttle calculator and invoice line formatting', () => {
       stops: ['Улица 4', 'Улица 3'],
       isExtra: true,
     });
-    expect(toMine).toBe('Пункт А (Адрес 1: Улица 4, Адрес 2: Улица 3) — Объект Б [Доп. рейс]');
+    expect(toMine).toBe('Пункт А (1: Улица 4, 2: Улица 3) — Объект Б [Доп. рейс]');
 
     const reportText = buildFormattedShuttleReportText([
-      { workDate: '2026-11-30', formattedLine: fromMine, amount: '3000.00' },
+      {
+        workDate: '2026-11-30',
+        formattedLine: 'Объект Б — Пункт А (Адрес 1: Улица 1, Адрес 2: Улица 2)',
+        amount: '3000.00',
+      },
       { workDate: '2026-12-01', formattedLine: toMine, amount: '2500.00' },
     ]);
-    expect(reportText).toContain('30.11.2026 Объект Б — Пункт А');
-    expect(reportText).toContain('01.12.2026 Пункт А');
+    expect(reportText).toContain('30.11.2026 Объект Б — Пункт А (1: Улица 1, 2: Улица 2)');
+    expect(reportText).toContain('01.12.2026 Пункт А (1: Улица 4, 2: Улица 3)');
+    expect(reportText).not.toContain('Адрес ');
+    expect(reportText).not.toContain('3 000 ₽');
+    expect(reportText).not.toContain('2 500 ₽');
     expect(reportText).toContain('ИТОГО: 5 500 ₽');
   });
 
