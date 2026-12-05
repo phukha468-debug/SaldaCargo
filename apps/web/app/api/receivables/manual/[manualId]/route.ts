@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getVerifiedWebUserId } from '@/lib/auth';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
 
 const TRIP_REVENUE_CATEGORY = '74008cf7-0527-4e9f-afd2-d232b8f8125a';
@@ -15,7 +16,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ manual
   const { manualId } = await params;
   const supabase = createAdminClient();
 
-  let adminId = (await getVerifiedWebUserId()) ?? null;
+  const session = await getVerifiedWebSession();
+  const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
+  let adminId = session?.uid ?? null;
 
   if (!adminId) {
     const { data: adminUser } = await (supabase as any)
@@ -81,6 +84,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ manual
   });
 
   const { error: txErr } = await (supabase as any).from('transactions').insert({
+    organization_id: organizationId,
     direction: 'income',
     category_id: TRIP_REVENUE_CATEGORY,
     amount: payAmount.toFixed(2),

@@ -1,8 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getVerifiedMiniappUserId } from '@/lib/auth/server';
+import { getVerifiedMiniappSession } from '@/lib/auth/server';
 import { NextResponse } from 'next/server';
 import {
+  DEFAULT_ORGANIZATION_ID,
   resolveKnownMasterCounterpartyId,
   cleanCounterpartySearchName,
   buildIlikeOrFilter,
@@ -34,8 +35,9 @@ export async function GET(request: Request) {
 
 /** POST /api/admin/counterparties — создать нового клиента */
 export async function POST(request: Request) {
-  const adminId = await getVerifiedMiniappUserId();
-  if (!adminId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const session = await getVerifiedMiniappSession();
+  if (!session?.uid) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const organizationId = session.oid || DEFAULT_ORGANIZATION_ID;
 
   const body = await request.json();
   const { name, phone } = body;
@@ -81,6 +83,7 @@ export async function POST(request: Request) {
   const isLegal = /\b(ооо|пао|зао|ао)\b/i.test(cleanName);
   const { data, error } = await (supabase.from('counterparties') as any)
     .insert({
+      organization_id: organizationId,
       name: cleanName,
       phone: phone?.trim() || null,
       type: 'client',

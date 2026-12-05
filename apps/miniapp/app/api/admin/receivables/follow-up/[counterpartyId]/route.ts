@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getVerifiedMiniappUserId } from '@/lib/auth/server';
+import { getVerifiedMiniappSession } from '@/lib/auth/server';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
 
 /** PATCH /api/admin/receivables/follow-up/[counterpartyId] — upsert follow-up record */
@@ -10,14 +11,17 @@ export async function PATCH(
 ) {
   const { counterpartyId } = await params;
 
-  const adminId = await getVerifiedMiniappUserId();
+  const session = await getVerifiedMiniappSession();
+  const adminId = session?.uid ?? null;
   if (!adminId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
 
   const supabase = createAdminClient();
   const body = await req.json();
   const { status, promise_date, next_contact_at, notes } = body;
 
   const payload: Record<string, any> = {
+    organization_id: organizationId,
     counterparty_id: counterpartyId,
     last_contact_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),

@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 
 export type ExpeditorDocument = {
   id: string;
@@ -333,8 +335,11 @@ export async function GET(request?: Request) {
 
     // Если список пуст — создаем начальную заявку № 1 (ИП Салихов)
     if (orders.length === 0) {
+      const session = await getVerifiedWebSession();
+      const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
       const { data: inserted, error: insertErr } = await (supabase.from('audit_log') as any)
         .insert({
+          organization_id: organizationId,
           table_name: 'ati_expeditor_orders',
           record_id: '00000000-0000-0000-0000-000000000002',
           action: 'insert',
@@ -469,8 +474,11 @@ export async function POST(request: Request) {
       updated_at: new Date().toISOString(),
     };
 
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
     const { data: inserted, error } = await (supabase.from('audit_log') as any)
       .insert({
+        organization_id: organizationId,
         table_name: 'ati_expeditor_orders',
         record_id: '00000000-0000-0000-0000-000000000000',
         action: 'insert',

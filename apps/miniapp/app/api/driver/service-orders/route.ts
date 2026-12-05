@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getVerifiedMiniappUserId } from '@/lib/auth/server';
+import { getVerifiedMiniappSession, getVerifiedMiniappUserId } from '@/lib/auth/server';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
 
 async function getUserId(): Promise<string | null> {
@@ -9,8 +10,10 @@ async function getUserId(): Promise<string | null> {
 
 /** POST /api/driver/service-orders — водитель создаёт заявку на ремонт */
 export async function POST(request: Request) {
-  const userId = await getUserId();
+  const session = await getVerifiedMiniappSession();
+  const userId = session?.uid ?? null;
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
 
   try {
     const body = (await request.json()) as {
@@ -30,6 +33,7 @@ export async function POST(request: Request) {
 
     const { data, error } = await (supabase.from('service_orders') as any)
       .insert({
+        organization_id: organizationId,
         machine_type: 'own',
         asset_id: body.asset_id,
         problem_description: body.problem_description.trim(),

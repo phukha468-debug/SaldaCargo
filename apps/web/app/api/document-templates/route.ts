@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 
 export function normalizePlate(reg?: string | null): string {
   if (!reg) return '';
@@ -138,8 +140,10 @@ export async function POST(req: Request) {
         .eq('id', existingId);
       if (updateErr) throw updateErr;
     } else {
+      const session = await getVerifiedWebSession();
+      const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
       const { data: inserted, error: insertErr } = await (supabase.from('order_presets') as any)
-        .insert(payload)
+        .insert({ ...payload, organization_id: organizationId })
         .select('id')
         .single();
       if (insertErr) throw insertErr;

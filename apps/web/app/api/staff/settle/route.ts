@@ -667,6 +667,7 @@ export async function POST(request: Request) {
       const surplus = Math.round((uncollectedCash - nettedAmount) * 100) / 100;
       ops.push(
         (supabase.from('cash_collections') as any).insert({
+          organization_id: orgId,
           driver_id: body.user_id,
           amount: surplus.toFixed(2),
           collected_by: adminId,

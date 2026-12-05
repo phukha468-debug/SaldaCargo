@@ -220,6 +220,7 @@ export async function POST(request: Request) {
 
       // Создаём запись в cash_collections
       await (supabase.from('cash_collections') as any).insert({
+        organization_id: holdTx.organization_id || orgId,
         driver_id: holdTx.related_user_id,
         amount: collectAmount.toFixed(2),
         collected_by: adminId,
@@ -286,6 +287,7 @@ export async function POST(request: Request) {
 
       // 1. Создаём запись в cash_collections
       const { error: collErr } = await (supabase.from('cash_collections') as any).insert({
+        organization_id: orgId,
         driver_id,
         amount: numAmount.toFixed(2),
         collected_by: adminId,

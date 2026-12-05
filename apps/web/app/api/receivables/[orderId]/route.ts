@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getVerifiedWebUserId } from '@/lib/auth';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 import { syncTBankBalance } from '@/lib/tbank';
 import { NextResponse } from 'next/server';
 
@@ -30,7 +31,9 @@ export async function PUT(req: Request, { params }: { params: Promise<{ orderId:
 /** PATCH /api/receivables/[orderId] — отметить заказ как оплаченный + создать доходную транзакцию */
 export async function PATCH(req: Request, { params }: { params: Promise<{ orderId: string }> }) {
   const { orderId } = await params;
-  let adminId = (await getVerifiedWebUserId()) ?? null;
+  const session = await getVerifiedWebSession();
+  const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
+  let adminId = session?.uid ?? null;
 
   const supabase = createAdminClient();
 
@@ -111,6 +114,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ orderI
   });
 
   const { error: txErr } = await (supabase.from('transactions') as any).insert({
+    organization_id: organizationId,
     direction: 'income',
     category_id: TRIP_REVENUE_CATEGORY,
     amount: payAmount.toFixed(2),

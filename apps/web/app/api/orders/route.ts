@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { isStrictDocCounterparty } from '@saldacargo/shared';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID, isStrictDocCounterparty } from '@saldacargo/shared';
 import { backfillStrictDocOrders } from '@/lib/orderTripSync';
 
 export async function GET(req: Request) {
@@ -247,7 +248,11 @@ export async function POST(req: Request) {
       finalDocNumber = String(nextNum);
     }
 
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
+
     const insertPayload: any = {
+      organization_id: organizationId,
       source_type: body.source_type || 'direct_ad',
       status:
         body.assigned_vehicle_id && body.assigned_driver_id

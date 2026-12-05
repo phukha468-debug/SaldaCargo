@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getVerifiedWebUserId } from '@/lib/auth';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
 
 const LOAN_REPAYMENT_CATEGORY = '00000000-0000-0000-0000-000000000020';
@@ -10,8 +11,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const { id: loanId } = await params;
     const supabase = createAdminClient();
 
-    const cookieUserId = await getVerifiedWebUserId();
-    let userId = cookieUserId;
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
+    let userId = session?.uid ?? null;
     if (!userId) {
       const { data } = await (supabase.from('users') as any)
         .select('id')
@@ -66,6 +68,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const description = body.description?.trim() || `Платёж по кредиту: ${loan.lender_name}`;
 
     const { error: txError } = await (supabase.from('transactions') as any).insert({
+      organization_id: organizationId,
       direction: 'expense',
       amount: amt.toFixed(2),
       category_id: LOAN_REPAYMENT_CATEGORY,

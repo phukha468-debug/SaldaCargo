@@ -1,8 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getVerifiedWebUserId } from '@/lib/auth';
+import { getVerifiedWebSession, getVerifiedWebUserId } from '@/lib/auth';
 import { NextResponse } from 'next/server';
-import { generateDeterministicUuid } from '@saldacargo/shared';
+import { DEFAULT_ORGANIZATION_ID, generateDeterministicUuid } from '@saldacargo/shared';
 
 const PAYROLL_CATEGORY_ID = '3d174f9f-34c2-4bc8-a3a9-d82f96f85bf6'; // Категория начисления ЗП персонала / цеха
 
@@ -326,11 +326,14 @@ export async function POST(request: Request) {
         resultTxId = existingTx.id;
       } else {
         // Создаём новое начисление (approved, pending, from_wallet_id = null)
+        const session = await getVerifiedWebSession();
+        const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
         const lastDate = sortedDates[sortedDates.length - 1];
         const txDate = lastDate ? `${lastDate}T12:00:00.000Z` : nowIso;
 
         const { data: newTx, error: insErr } = await (supabase.from('transactions') as any)
           .insert({
+            organization_id: organizationId,
             direction: 'expense',
             amount: totalAmount.toFixed(2),
             category_id: PAYROLL_CATEGORY_ID,

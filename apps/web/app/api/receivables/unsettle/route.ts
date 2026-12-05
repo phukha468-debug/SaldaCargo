@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getVerifiedWebUserId } from '@/lib/auth';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
 
 const TRIP_REVENUE_CATEGORY = '74008cf7-0527-4e9f-afd2-d232b8f8125a';
@@ -21,7 +22,9 @@ function walletForDebt(isLegalEntity: boolean): string {
 export async function POST(req: Request) {
   try {
     const supabase = createAdminClient();
-    let adminId = (await getVerifiedWebUserId()) ?? null;
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
+    let adminId = session?.uid ?? null;
 
     if (!adminId) {
       const { data: adminUser } = await (supabase as any)
@@ -85,6 +88,7 @@ export async function POST(req: Request) {
       });
 
       const { error: txErr } = await (supabase.from('transactions') as any).insert({
+        organization_id: organizationId,
         direction: 'expense',
         category_id: TRIP_REVENUE_CATEGORY,
         amount,
@@ -158,6 +162,7 @@ export async function POST(req: Request) {
     });
 
     const { error: txErr } = await (supabase.from('transactions') as any).insert({
+      organization_id: organizationId,
       direction: 'expense',
       category_id: TRIP_REVENUE_CATEGORY,
       amount,

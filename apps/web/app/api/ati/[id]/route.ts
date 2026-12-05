@@ -1,12 +1,16 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 import { invalidateAtiCache } from '../route';
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     invalidateAtiCache();
     const { id } = await params;
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
     const supabase = createAdminClient();
     const body = await request.json();
 
@@ -213,6 +217,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
         if (!existingClaimRec || existingClaimRec.length === 0) {
           await (supabase.from('manual_receivables') as any).insert({
+            organization_id: organizationId,
             counterparty_id: currentValues.counterparty_id,
             amount: claimAmt,
             date: new Date().toISOString().split('T')[0],
@@ -274,6 +279,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
           // Вставляем в manual_receivables ТОЛЬКО если долга еще нет в рейсах и нет в ручных записях!
           if (!hasTripOrder && (!existingRec || existingRec.length === 0)) {
             await (supabase.from('manual_receivables') as any).insert({
+              organization_id: organizationId,
               counterparty_id: currentValues.counterparty_id,
               amount: updatedValues.price,
               date: new Date().toISOString().split('T')[0],

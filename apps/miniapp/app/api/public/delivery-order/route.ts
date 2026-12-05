@@ -1,7 +1,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getMaxBotEnv, getYandexMapsEnv, checkRateLimit, getClientIp } from '@saldacargo/shared';
+import {
+  DEFAULT_ORGANIZATION_ID,
+  getMaxBotEnv,
+  getYandexMapsEnv,
+  checkRateLimit,
+  getClientIp,
+} from '@saldacargo/shared';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -306,6 +312,7 @@ export async function POST(request: Request) {
     // 1. Сохраняем в audit_log (как заявку на доставку)
     try {
       await (supabaseAdmin.from('audit_log') as any).insert({
+        organization_id: DEFAULT_ORGANIZATION_ID,
         table_name: 'delivery_requests',
         record_id: '00000000-0000-0000-0000-000000000000',
         action: 'insert',

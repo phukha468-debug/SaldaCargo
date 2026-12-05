@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getVerifiedWebUserId } from '@/lib/auth';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
 
 /** PATCH /api/receivables/follow-up/[counterpartyId] — upsert follow-up record */
@@ -11,7 +12,9 @@ export async function PATCH(
   const { counterpartyId } = await params;
   const supabase = createAdminClient();
 
-  let userId = (await getVerifiedWebUserId()) ?? null;
+  const session = await getVerifiedWebSession();
+  const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
+  let userId = session?.uid ?? null;
   if (!userId) {
     const { data: adminUser } = await (supabase as any)
       .from('users')
@@ -26,6 +29,7 @@ export async function PATCH(
   const { status, promise_date, next_contact_at, notes } = body;
 
   const payload: Record<string, any> = {
+    organization_id: organizationId,
     counterparty_id: counterpartyId,
     last_contact_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),

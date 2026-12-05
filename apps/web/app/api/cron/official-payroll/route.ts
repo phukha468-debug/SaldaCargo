@@ -19,7 +19,11 @@
 
 import { createAdminClient } from '@/lib/supabase/admin';
 import { NextRequest, NextResponse } from 'next/server';
-import { verifyCronAuthorization, notifyCronFailure } from '@saldacargo/shared';
+import {
+  DEFAULT_ORGANIZATION_ID,
+  verifyCronAuthorization,
+  notifyCronFailure,
+} from '@saldacargo/shared';
 
 const MAX_BOT_API = 'https://botapi.max.ru';
 const ADVANCE_CATEGORY_ID = 'a0000000-0000-0000-0000-000000000001';
@@ -172,6 +176,7 @@ async function handleOfficialPayrollCron(req: NextRequest) {
         const idempotencyKey = crypto.randomUUID();
 
         const { error: insErr } = await (supabase as any).from('transactions').insert({
+          organization_id: user.organization_id || DEFAULT_ORGANIZATION_ID,
           direction: 'expense',
           category_id: ADVANCE_CATEGORY_ID,
           amount: MONTHLY_TAX_AMOUNT.toFixed(2),
@@ -234,6 +239,7 @@ async function handleOfficialPayrollCron(req: NextRequest) {
       const idempotencyKey = crypto.randomUUID();
 
       const { error: insCourtErr } = await (supabase as any).from('transactions').insert({
+        organization_id: user.organization_id || DEFAULT_ORGANIZATION_ID,
         direction: 'expense',
         category_id: ADVANCE_CATEGORY_ID,
         amount: courtSum.toFixed(2),

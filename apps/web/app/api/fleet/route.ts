@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
 
 function getPeriodRange(period: string): { start: string; end: string; months: number } {
@@ -578,7 +580,11 @@ export async function POST(request: Request) {
         : `[DOCS_DATA:${JSON.stringify(body.docs)}]`;
     }
 
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
+
     const payload: Record<string, any> = {
+      organization_id: organizationId,
       short_name: body.short_name?.trim(),
       reg_number: body.reg_number?.trim(),
       asset_type_id: body.asset_type_id,

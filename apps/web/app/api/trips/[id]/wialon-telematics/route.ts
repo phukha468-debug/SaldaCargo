@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from 'next/server';
-import { getVerifiedWebUserId } from '@/lib/auth';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { fetchTripWialonMileage } from '@saldacargo/domain-service';
 import { syncTripFinancials } from '@/lib/tripFinancials';
@@ -256,6 +257,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
     const fuelDesc = `Топливо по нормативу (Валдай): ${normLiters} л (18л/100км @ 82₽/л)`;
 
+    const session = await getVerifiedWebSession();
+    const organizationId = (trip as any).organization_id || session?.oid || DEFAULT_ORGANIZATION_ID;
+
     if (fuelExp) {
       await (supabase.from('trip_expenses') as any)
         .update({
@@ -266,6 +270,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         .eq('id', fuelExp.id);
     } else {
       await (supabase.from('trip_expenses') as any).insert({
+        organization_id: organizationId,
         trip_id: id,
         category_id: CAT_FUEL_ID,
         amount: normCost.toFixed(2),
@@ -276,7 +281,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
 
     // 6. Синхронизируем финансовые транзакции
-    const adminId = (await getVerifiedWebUserId()) ?? null;
+    const adminId = session?.uid ?? null;
     await syncTripFinancials(supabase, id, adminId);
 
     return NextResponse.json({

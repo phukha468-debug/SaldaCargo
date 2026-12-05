@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 import { invalidateWalletsCache } from '@saldacargo/domain-service';
 import { invalidateDailyBalanceCache } from '../daily-balance/route';
 import fs from 'fs';
@@ -76,6 +78,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Не указан ID операции' }, { status: 400 });
     }
 
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
     const supabase = createAdminClient();
     const cleanId = String(id)
       .replace(/^tbank-deb-/, '')
@@ -228,6 +232,7 @@ export async function POST(req: Request) {
 
       // Создаем новую запись транзакции для банковской операции или ручного ввода
       const insertData: Record<string, any> = {
+        organization_id: organizationId,
         direction,
         amount: numAmount > 0 ? numAmount : 0,
         category_id: resolvedCategoryId,
@@ -318,6 +323,7 @@ export async function POST(req: Request) {
 
       // Сохраняем отметку об оплате в payment_calendar_overrides
       await (supabase.from('payment_calendar_overrides') as any).upsert({
+        organization_id: organizationId,
         id: overrideId,
         period,
         obligation_id: matchedOblId,
@@ -443,6 +449,7 @@ export async function POST(req: Request) {
             const clientPrice = Math.round(unitPrice * 1.3);
             const { data: newPart, error: newPartErr } = await (supabase.from('parts') as any)
               .insert({
+                organization_id: organizationId,
                 name: finalPartName,
                 article,
                 category: brand,
@@ -468,6 +475,7 @@ export async function POST(req: Request) {
             supabase.from('part_movements') as any
           )
             .insert({
+              organization_id: organizationId,
               part_id: targetPartId,
               direction: 'in',
               quantity,

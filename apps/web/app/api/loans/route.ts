@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
 
 export async function GET() {
@@ -25,9 +27,12 @@ export async function POST(request: Request) {
     if (!body.started_at)
       return NextResponse.json({ error: 'Укажите дату начала' }, { status: 400 });
 
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
     const supabase = createAdminClient();
     const { data, error } = await (supabase.from('loans') as any)
       .insert({
+        organization_id: organizationId,
         lender_name: body.lender_name.trim(),
         loan_type: body.loan_type || 'credit',
         purpose: body.purpose?.trim() || null,
@@ -49,6 +54,7 @@ export async function POST(request: Request) {
     if (body.to_wallet_id) {
       const LOAN_CATEGORY = '00000000-0000-0000-0000-000000000020';
       await (supabase.from('transactions') as any).insert({
+        organization_id: organizationId,
         direction: 'income',
         amount: parseFloat(body.original_amount).toFixed(2),
         to_wallet_id: body.to_wallet_id,

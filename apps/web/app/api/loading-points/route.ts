@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 
 export async function GET() {
   try {
@@ -22,10 +24,13 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
     const supabase = createAdminClient();
 
     const { data, error } = await (supabase.from('loading_points_directory') as any)
       .insert({
+        organization_id: organizationId,
         name: body.name,
         inn: body.inn || null,
         kpp: body.kpp || null,

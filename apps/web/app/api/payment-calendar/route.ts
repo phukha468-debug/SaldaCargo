@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 import { syncTBankBalance } from '@/lib/tbank';
 import { NextResponse } from 'next/server';
 import fs from 'fs';
@@ -592,6 +594,8 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const action = body.action || 'mark_paid';
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
     const supabase = createAdminClient();
 
     if (action === 'mark_paid') {
@@ -609,6 +613,7 @@ export async function POST(request: Request) {
 
       // 1. Сохраняем отметку в Supabase
       await (supabase.from('payment_calendar_overrides') as any).upsert({
+        organization_id: organizationId,
         id: overrideId,
         period,
         obligation_id,
@@ -648,6 +653,7 @@ export async function POST(request: Request) {
             : 'df1022df-4ea6-46fc-b9aa-f3c9eb4e7f30');
 
         const { error: insErr } = await (supabase.from('transactions') as any).insert({
+          organization_id: organizationId,
           direction: 'expense',
           amount: payAmount.toFixed(2),
           from_wallet_id: chosenWallet,
@@ -707,7 +713,10 @@ export async function POST(request: Request) {
 
       // Сохраняем в Supabase
       const { error: insErr } = await (supabase.from('payment_calendar_obligations') as any).insert(
-        newObl,
+        {
+          ...newObl,
+          organization_id: organizationId,
+        },
       );
       if (insErr) {
         console.error('Error inserting into payment_calendar_obligations:', insErr);
@@ -747,6 +756,7 @@ export async function POST(request: Request) {
 
       // 1. Сохраняем универсальный override в Supabase (действует на любой тип обязательства)
       await (supabase.from('payment_calendar_overrides') as any).upsert({
+        organization_id: organizationId,
         id: overrideId,
         period: activePeriod,
         obligation_id: id,
@@ -840,11 +850,14 @@ export async function DELETE(request: Request) {
     const period = searchParams.get('period') || new Date().toISOString().slice(0, 7);
     if (!id) return NextResponse.json({ error: 'ID обязателен' }, { status: 400 });
 
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
     const supabase = createAdminClient();
     const overrideId = `${period}:${id}`;
 
     // Фиксируем флаг deleted в overrides
     await (supabase.from('payment_calendar_overrides') as any).upsert({
+      organization_id: organizationId,
       id: overrideId,
       period,
       obligation_id: id,

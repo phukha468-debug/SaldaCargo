@@ -1,7 +1,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { generateDeterministicUuid, escapePostgrestValue } from '@saldacargo/shared';
+import { getVerifiedWebSession } from '@/lib/auth';
+import {
+  DEFAULT_ORGANIZATION_ID,
+  generateDeterministicUuid,
+  escapePostgrestValue,
+} from '@saldacargo/shared';
 
 const BANK_WALLET_ID = '10000000-0000-0000-0000-000000000001';
 const TRIP_REVENUE_CAT_ID = '74008cf7-0527-4e9f-afd2-d232b8f8125a'; // Выручка с рейса
@@ -49,6 +54,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Не указан operationId' }, { status: 400 });
     }
 
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
     const supabase = createAdminClient();
     const idempotencyKey = operationId;
 
@@ -170,6 +177,7 @@ export async function POST(req: Request) {
           : generateDeterministicUuid(`${idempotencyKey}:${order.id}`);
 
         newTxs.push({
+          organization_id: organizationId,
           direction: 'income',
           amount: txAmount,
           category_id: TRIP_REVENUE_CAT_ID,
@@ -250,6 +258,7 @@ export async function POST(req: Request) {
       const clientName = body.clientName || 'Клиент автосервиса';
 
       const txPayload = {
+        organization_id: organizationId,
         direction: 'income',
         amount: amountVal,
         category_id: STO_REVENUE_CAT_ID,
@@ -288,6 +297,7 @@ export async function POST(req: Request) {
       const clientName = body.clientName || 'Заказчик АТИ';
 
       const txPayload = {
+        organization_id: organizationId,
         direction: 'income',
         amount: amountVal,
         category_id: TRIP_REVENUE_CAT_ID,

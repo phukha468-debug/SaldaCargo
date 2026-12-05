@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
-import { encryptPin, hashPin, isHashedPin } from '@saldacargo/shared';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID, encryptPin, hashPin, isHashedPin } from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
 
 export async function GET(request: Request) {
@@ -88,9 +89,12 @@ export async function POST(request: Request) {
       notesValue = JSON.stringify(passportObj);
     }
 
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
     const supabase = createAdminClient();
     const { data, error } = await (supabase.from('users') as any)
       .insert({
+        organization_id: organizationId,
         name: name.trim(),
         phone: phone || null,
         max_user_id: max_user_id || null,

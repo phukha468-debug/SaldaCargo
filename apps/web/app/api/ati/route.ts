@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 
 export type AtiOrder = {
   id: string;
@@ -187,6 +189,9 @@ export async function GET(request?: Request) {
 
     // Если база пуста — создаем сид заявки № 001
     if (orders.length === 0) {
+      const session = await getVerifiedWebSession();
+      const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
+
       // Проверим, есть ли в counterparties ООО «ТРАНССЕРВИС»
       const { data: existingCp } = await (supabase.from('counterparties') as any)
         .select('id')
@@ -198,6 +203,7 @@ export async function GET(request?: Request) {
         // Создадим контрагента
         const { data: newCp } = await (supabase.from('counterparties') as any)
           .insert({
+            organization_id: organizationId,
             name: 'ООО «ТРАНССЕРВИС»',
             phone: '+79521476114',
             email: 'bautdinov@tr-tech.ru',
@@ -218,6 +224,7 @@ export async function GET(request?: Request) {
 
       const { data: inserted, error: insertErr } = await (supabase.from('audit_log') as any)
         .insert({
+          organization_id: organizationId,
           table_name: 'ati_orders',
           record_id: '00000000-0000-0000-0000-000000000001',
           action: 'insert',
@@ -251,6 +258,8 @@ export async function GET(request?: Request) {
 export async function POST(request: Request) {
   try {
     invalidateAtiCache();
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
     const supabase = createAdminClient();
     const body = await request.json();
 
@@ -260,6 +269,7 @@ export async function POST(request: Request) {
     if (body.create_counterparty && body.counterparty_name) {
       const { data: newCp, error: cpErr } = await (supabase.from('counterparties') as any)
         .insert({
+          organization_id: organizationId,
           name: body.counterparty_name.trim(),
           phone: body.counterparty_phone?.trim() || null,
           email: body.counterparty_email?.trim() || null,
@@ -337,6 +347,7 @@ export async function POST(request: Request) {
 
     const { data: inserted, error } = await (supabase.from('audit_log') as any)
       .insert({
+        organization_id: organizationId,
         table_name: 'ati_orders',
         record_id: '00000000-0000-0000-0000-000000000000',
         action: 'insert',

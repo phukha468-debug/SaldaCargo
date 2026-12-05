@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -32,6 +34,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ error: 'Заявка не найдена' }, { status: 404 });
     }
 
+    const session = await getVerifiedWebSession();
+    const organizationId = order.organization_id || session?.oid || DEFAULT_ORGANIZATION_ID;
     const now = new Date().toISOString();
 
     // Парсим номер рейса из номера заявки (если это не ЭПЭ с дробью вроде 793/2026)
@@ -66,6 +70,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         const currentOdo = order.vehicle?.odometer_current || 120500;
         const isApprovedStage = ['docs_collection', 'completed'].includes(stage);
         const tripInsertPayload: Record<string, any> = {
+          organization_id: organizationId,
           asset_id: order.assigned_vehicle_id || null,
           driver_id: order.assigned_driver_id || null,
           trip_type: 'intercity',
@@ -154,6 +159,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
             if (!existExp || existExp.length === 0) {
               await (supabase.from('trip_expenses') as any).insert({
+                organization_id: organizationId,
                 trip_id: activeTripId,
                 category_id: CAT_FUEL_ID,
                 amount: fuelCost,
@@ -206,6 +212,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           const isApprovedStage = ['docs_collection', 'completed'].includes(stage);
           const { data: createdTo, error: insToErr } = await (supabase.from('trip_orders') as any)
             .insert({
+              organization_id: organizationId,
               idempotency_key: crypto.randomUUID(),
               trip_id: activeTripId,
               counterparty_id: order.client_id || null,

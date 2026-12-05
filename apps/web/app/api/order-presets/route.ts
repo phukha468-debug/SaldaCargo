@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 
 export async function GET(req: Request) {
   try {
@@ -45,7 +47,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Укажите название шаблона/пресета ЭТрн' }, { status: 400 });
     }
 
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
+
     const payload = {
+      organization_id: organizationId,
       title,
       client_counterparty_id: body.client_counterparty_id || null,
       forwarder_counterparty_id: body.forwarder_counterparty_id || null,

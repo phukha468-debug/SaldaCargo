@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
 
 const CASH_METHODS = ['cash'];
@@ -19,6 +21,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'driver_id и amount обязательны' }, { status: 400 });
     }
 
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
     const supabase = createAdminClient();
 
     const { data: adminUser } = await (supabase.from('users') as any)
@@ -32,6 +36,7 @@ export async function POST(request: Request) {
     }
 
     const { error: collErr } = await (supabase.from('cash_collections') as any).insert({
+      organization_id: organizationId,
       driver_id,
       amount,
       collected_by: adminUser.id,

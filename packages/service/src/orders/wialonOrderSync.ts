@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { isMeaningfulDriverComment } from '@saldacargo/shared';
+import { DEFAULT_ORGANIZATION_ID, isMeaningfulDriverComment } from '@saldacargo/shared';
 
 export interface AssignVehicleParams {
   orderId: string;
@@ -13,6 +13,7 @@ export interface GeofenceEventParams {
   eventType: 'departed_garage' | 'arrived_garage';
   timestamp?: string; // ISO
   odometer: number;
+  organizationId?: string;
 }
 
 /**
@@ -54,6 +55,7 @@ export interface VehicleDepartureParams {
   lat?: number;
   lon?: number;
   direction?: 'east' | 'west';
+  organizationId?: string;
 }
 
 /**
@@ -212,6 +214,7 @@ export async function handleVehicleDeparture(
     const { data: emergencyOrder, error: emergErr } = await supabase
       .from('orders')
       .insert({
+        organization_id: params.organizationId || DEFAULT_ORGANIZATION_ID,
         source_type: 'direct_ad',
         status: 'in_progress',
         base_doc_name: docName,
@@ -256,6 +259,8 @@ export async function handleVehicleDeparture(
   // Номер рейса (trip_number) выдаётся единым PostgreSQL SEQUENCE (DEFAULT nextval),
   // чтобы автовыезд и ручные рейсы никогда не создавали дубликаты номеров.
   const tripInsertPayload: Record<string, any> = {
+    organization_id:
+      targetOrder?.organization_id || params.organizationId || DEFAULT_ORGANIZATION_ID,
     asset_id: params.vehicleId,
     driver_id: driverId,
     trip_type: 'intercity',
@@ -338,6 +343,7 @@ export interface VehicleArrivalParams {
   lat?: number;
   lon?: number;
   tripDistanceKm?: number;
+  organizationId?: string;
 }
 
 /**
@@ -591,6 +597,11 @@ export async function handleVehicleArrival(
     if (defaultFuelCost > 0) {
       const CAT_FUEL_ID = '62cebf3f-9982-4cc6-904b-48c6169cf5e4';
       await supabase.from('trip_expenses').insert({
+        organization_id:
+          trip.organization_id ||
+          order.organization_id ||
+          params.organizationId ||
+          DEFAULT_ORGANIZATION_ID,
         trip_id: trip.id,
         category_id: CAT_FUEL_ID,
         amount: defaultFuelCost,
@@ -658,6 +669,11 @@ export async function handleVehicleArrival(
 
       const { data: createdSo } = await (supabase.from('service_orders') as any)
         .insert({
+          organization_id:
+            trip.organization_id ||
+            order.organization_id ||
+            params.organizationId ||
+            DEFAULT_ORGANIZATION_ID,
           asset_id: params.vehicleId,
           machine_type: 'own',
           status: 'completed',
@@ -724,6 +740,11 @@ export async function handleVehicleArrival(
   if (defaultFuelCost > 0) {
     const CAT_FUEL_ID = '62cebf3f-9982-4cc6-904b-48c6169cf5e4';
     const { error: fuelExpErr } = await supabase.from('trip_expenses').insert({
+      organization_id:
+        trip.organization_id ||
+        order.organization_id ||
+        params.organizationId ||
+        DEFAULT_ORGANIZATION_ID,
       trip_id: trip.id,
       category_id: CAT_FUEL_ID,
       amount: defaultFuelCost,
@@ -795,6 +816,11 @@ export async function handleVehicleArrival(
       const subClientLabel = sub.client_name ? ` [${sub.client_name}]` : '';
 
       await supabase.from('trip_orders').insert({
+        organization_id:
+          trip.organization_id ||
+          order.organization_id ||
+          params.organizationId ||
+          DEFAULT_ORGANIZATION_ID,
         trip_id: trip.id,
         counterparty_id: subClientId || resolvedClientId,
         description: `Заказ #${idx + 1}${subDoc}: ${subCargo}${subClientLabel}`,
@@ -838,6 +864,11 @@ export async function handleVehicleArrival(
         .eq('id', existingTo.id);
     } else {
       const { error: tripOrderErr } = await supabase.from('trip_orders').insert({
+        organization_id:
+          trip.organization_id ||
+          order.organization_id ||
+          params.organizationId ||
+          DEFAULT_ORGANIZATION_ID,
         trip_id: trip.id,
         counterparty_id: resolvedClientId,
         description: null,

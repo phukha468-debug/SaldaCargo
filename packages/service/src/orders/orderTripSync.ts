@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import {
+  DEFAULT_ORGANIZATION_ID,
   isStrictDocCounterparty,
   resolveKnownMasterCounterpartyId,
   type OrganizationSettings,
@@ -241,7 +242,7 @@ export async function syncStrictOrdersForTrip(
           : new Date().toISOString().slice(0, 10);
 
         const newOrderPayload: Record<string, any> = {
-          ...(orgId ? { organization_id: orgId } : {}),
+          organization_id: orgId || DEFAULT_ORGANIZATION_ID,
           source_type: 'direct_ad',
           status: 'docs_collection',
           base_doc_name: 'Поручение экспедитору',

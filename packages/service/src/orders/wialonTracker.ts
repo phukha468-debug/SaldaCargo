@@ -2,6 +2,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { handleVehicleDeparture, handleVehicleArrival } from './wialonOrderSync';
 import {
+  DEFAULT_ORGANIZATION_ID,
   TripRouteLeg,
   encodeTripRouteSheet,
   isMeaningfulDriverComment,
@@ -1280,6 +1281,10 @@ export async function syncValdaiTelematics(
               const { data: createdTo } = await supabase
                 .from('trip_orders')
                 .insert({
+                  organization_id:
+                    (tripObj as any).organization_id ||
+                    (activeOrder as any).organization_id ||
+                    DEFAULT_ORGANIZATION_ID,
                   trip_id: tripObj.id,
                   counterparty_id: GEOSTROY_CLIENT_ID,
                   description: null,

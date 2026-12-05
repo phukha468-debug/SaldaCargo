@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 
 type Client = SupabaseClient<any>;
 
@@ -107,9 +108,17 @@ export async function getOrderDetail(supabase: Client, orderId: string) {
 /**
  * Начинает работу по наряду (запускает таймер).
  */
-export async function startWork(supabase: Client, workId: string) {
+export async function startWork(supabase: Client, workId: string, organizationId?: string) {
+  const { data: work } = await (supabase.from('service_order_works') as any)
+    .select('service_order_id, organization_id')
+    .eq('id', workId)
+    .single();
+
+  const resolvedOrgId = organizationId || work?.organization_id || DEFAULT_ORGANIZATION_ID;
+
   const { data, error } = await (supabase.from('work_time_logs') as any)
     .insert({
+      organization_id: resolvedOrgId,
       service_order_work_id: workId,
       status: 'running',
       started_at: new Date().toISOString(),
@@ -122,11 +131,6 @@ export async function startWork(supabase: Client, workId: string) {
   await (supabase.from('service_order_works') as any)
     .update({ status: 'in_progress' })
     .eq('id', workId);
-
-  const { data: work } = await (supabase.from('service_order_works') as any)
-    .select('service_order_id')
-    .eq('id', workId)
-    .single();
 
   if (work) {
     await (supabase.from('service_orders') as any)

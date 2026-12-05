@@ -1,8 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getVerifiedWebUserId } from '@/lib/auth';
+import { getVerifiedWebSession } from '@/lib/auth';
 import { NextResponse } from 'next/server';
-import { isInternalCounterparty } from '@saldacargo/shared';
+import { DEFAULT_ORGANIZATION_ID, isInternalCounterparty } from '@saldacargo/shared';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -177,7 +177,9 @@ export async function POST(req: Request) {
     }
 
     const supabase = createAdminClient();
-    let adminId = (await getVerifiedWebUserId()) ?? null;
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
+    let adminId = session?.uid ?? null;
 
     if (!adminId) {
       const { data: adminUser } = await (supabase as any)
@@ -192,6 +194,7 @@ export async function POST(req: Request) {
     const { data, error } = await (supabase as any)
       .from('manual_receivables')
       .insert({
+        organization_id: organizationId,
         counterparty_id,
         amount: parseFloat(amount).toFixed(2),
         date,

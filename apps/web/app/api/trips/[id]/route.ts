@@ -253,7 +253,13 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       // Если контрагент новый, помечаем юр. лицом, если в названии есть ООО/АО/ПАО/ЗАО
       const isLegal = /\b(ооо|пао|зао|ао)\b/i.test(name);
       const { data: created, error: createErr } = await (supabase.from('counterparties') as any)
-        .insert({ name, type: 'client', is_active: true, is_legal_entity: isLegal })
+        .insert({
+          organization_id: trip.organization_id || DEFAULT_ORGANIZATION_ID,
+          name,
+          type: 'client',
+          is_active: true,
+          is_legal_entity: isLegal,
+        })
         .select('id')
         .single();
       if (createErr) throw createErr;

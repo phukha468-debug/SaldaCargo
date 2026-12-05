@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getVerifiedWebUserId } from '@/lib/auth';
+import { getVerifiedWebSession, getVerifiedWebUserId } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
 import { SUPPLIERS } from '../route';
 
@@ -37,12 +38,15 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Сумма должна быть больше 0' }, { status: 400 });
     }
 
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
     const supabase = createAdminClient();
-    const userId = await resolveUserId(supabase);
+    const userId = session?.uid ?? (await resolveUserId(supabase));
     const description = body.description?.trim() || `Запчасти в кредит: ${supplier.name}`;
 
     const { data, error } = await (supabase.from('transactions') as any)
       .insert({
+        organization_id: organizationId,
         direction: 'expense',
         amount: amt.toFixed(2),
         category_id: supplier.category,

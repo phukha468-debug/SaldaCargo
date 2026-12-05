@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getVerifiedWebSession } from '@/lib/auth';
+import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
 
 const CAT_FUEL = '62cebf3f-9982-4cc6-904b-48c6169cf5e4';
@@ -27,6 +29,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       );
     }
 
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
     const supabase = createAdminClient();
 
     // Получаем данные контрагента
@@ -60,6 +64,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const desc = body.description?.trim() || `Оплата поставщику: ${cp.name}`;
     const { data: tx, error: txErr } = await (supabase.from('transactions') as any)
       .insert({
+        organization_id: organizationId,
         direction: 'expense',
         amount: numAmount.toFixed(2),
         from_wallet_id: body.wallet_id,
