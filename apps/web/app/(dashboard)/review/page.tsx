@@ -532,23 +532,21 @@ export default function ReviewPage() {
   );
 
   return (
-    <div className="space-y-3 max-w-5xl mx-auto animate-in fade-in duration-300">
-      {/* 1. Верхнее меню раздела */}
-      <div className="bg-slate-900 text-white px-4 py-2.5 rounded-2xl shadow-md border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-3 flex-wrap">
-          <div className="flex items-center gap-2 pr-3 border-r border-slate-700">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-            <h1 className="font-black text-sm uppercase tracking-wide text-white">
-              Ревью · {reviewSection === 'auto' ? 'Авто (Водители)' : 'Гараж (Механики)'}
-            </h1>
+    <div className="space-y-1.5 max-w-5xl mx-auto animate-in fade-in duration-300">
+      {/* 1. Верхнее меню раздела (компактный Вариант А) */}
+      <div className="bg-slate-900 text-white px-3 py-1 rounded-xl shadow-sm border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 pr-2 border-r border-slate-700">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <h1 className="font-black text-xs uppercase tracking-wide text-white">Ревью</h1>
           </div>
 
-          <div className="bg-slate-800 p-1 rounded-xl border border-slate-700 flex items-center gap-1 text-xs font-bold">
+          <div className="bg-slate-800 p-0.5 rounded-lg border border-slate-700 flex items-center gap-0.5 text-[11px] font-bold">
             <button
               type="button"
               onClick={() => setReviewSection('auto')}
               className={cn(
-                'py-1.5 px-3 rounded-lg font-black text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer',
+                'py-0.5 px-2.5 rounded-md font-black text-[11px] uppercase tracking-wider flex items-center gap-1 transition-all cursor-pointer',
                 reviewSection === 'auto'
                   ? 'bg-sky-500 text-white shadow-xs'
                   : 'text-slate-300 hover:text-white hover:bg-slate-700/60',
@@ -567,7 +565,7 @@ export default function ReviewPage() {
               type="button"
               onClick={() => setReviewSection('garage')}
               className={cn(
-                'py-1.5 px-3 rounded-lg font-black text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer',
+                'py-0.5 px-2.5 rounded-md font-black text-[11px] uppercase tracking-wider flex items-center gap-1 transition-all cursor-pointer',
                 reviewSection === 'garage'
                   ? 'bg-emerald-600 text-white shadow-xs'
                   : 'text-slate-300 hover:text-white hover:bg-slate-700/60',
@@ -584,12 +582,12 @@ export default function ReviewPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1 bg-slate-800/90 p-1 rounded-xl border border-slate-700 self-stretch sm:self-auto justify-end">
+        <div className="flex items-center gap-0.5 bg-slate-800/90 p-0.5 rounded-lg border border-slate-700 self-stretch sm:self-auto justify-end">
           <button
             type="button"
             onClick={() => setMode('review')}
             className={cn(
-              'px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wide transition-all cursor-pointer',
+              'px-2.5 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wide transition-all cursor-pointer',
               mode === 'review'
                 ? 'bg-amber-500 text-slate-950 font-black shadow-xs'
                 : 'text-slate-400 hover:text-white',
@@ -608,7 +606,7 @@ export default function ReviewPage() {
             type="button"
             onClick={() => setMode('active')}
             className={cn(
-              'px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wide transition-all cursor-pointer',
+              'px-2.5 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wide transition-all cursor-pointer',
               mode === 'active'
                 ? 'bg-sky-500 text-white font-black shadow-xs'
                 : 'text-slate-400 hover:text-white',
@@ -627,7 +625,7 @@ export default function ReviewPage() {
             type="button"
             onClick={() => setMode('history')}
             className={cn(
-              'px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wide transition-all cursor-pointer',
+              'px-2.5 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wide transition-all cursor-pointer',
               mode === 'history'
                 ? 'bg-indigo-600 text-white font-black shadow-xs'
                 : 'text-slate-400 hover:text-white',

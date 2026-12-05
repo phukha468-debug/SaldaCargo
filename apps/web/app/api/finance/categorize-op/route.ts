@@ -85,7 +85,13 @@ export async function POST(req: Request) {
       .replace(/^tbank-deb-/, '')
       .replace(/^tbank-/, '');
     const numAmount = parseFloat(amount || '0') || 0;
-    const txDate = transaction_date || new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const rawTxDate = transaction_date || nowIso;
+    const parsedTxMs = Date.parse(rawTxDate);
+    // Защита от будущих меток времени (например, T12:00:00Z = 17:00 UTC+5 при вводе утром),
+    // иначе последующая сверка сейфа в течение дня повторно спишет этот расход.
+    const txDate = !Number.isNaN(parsedTxMs) && parsedTxMs <= nowMs ? rawTxDate : nowIso;
 
     // 1. Проверяем, существует ли уже такая транзакция в transactions
     // (по id или по idempotency_key = cleanId)

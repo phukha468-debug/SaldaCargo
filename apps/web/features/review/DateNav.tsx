@@ -72,19 +72,16 @@ export function DateNav({
   const isToday = date === today;
 
   return (
-    <div className="flex flex-wrap items-center justify-between border border-slate-300 px-3.5 py-2 gap-2.5 bg-white rounded-xl shadow-xs">
+    <div className="flex flex-wrap items-center justify-between border border-slate-300 px-2.5 py-1 gap-1.5 bg-white rounded-xl shadow-xs">
       {/* Переключатель периода: День / Неделя / Месяц */}
       {setPeriod && (
-        <div className="flex items-center gap-1.5">
-          <span className="text-[10px] font-black uppercase text-slate-400 mr-0.5 hidden sm:inline">
-            Период:
-          </span>
+        <div className="flex items-center gap-1">
           <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
             <button
               type="button"
               onClick={() => setPeriod('day')}
               className={cn(
-                'px-2.5 py-1 rounded-md text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer',
+                'px-2 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wider transition-colors cursor-pointer',
                 period === 'day'
                   ? 'bg-sky-600 text-white shadow-2xs font-black'
                   : 'text-slate-600 hover:text-slate-900',
@@ -96,7 +93,7 @@ export function DateNav({
               type="button"
               onClick={() => setPeriod('week')}
               className={cn(
-                'px-2.5 py-1 rounded-md text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer',
+                'px-2 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wider transition-colors cursor-pointer',
                 period === 'week'
                   ? 'bg-sky-600 text-white shadow-2xs font-black'
                   : 'text-slate-600 hover:text-slate-900',
@@ -108,7 +105,7 @@ export function DateNav({
               type="button"
               onClick={() => setPeriod('month')}
               className={cn(
-                'px-2.5 py-1 rounded-md text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer',
+                'px-2 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wider transition-colors cursor-pointer',
                 period === 'month'
                   ? 'bg-sky-600 text-white shadow-2xs font-black'
                   : 'text-slate-600 hover:text-slate-900',
@@ -121,17 +118,17 @@ export function DateNav({
       )}
 
       {/* Компактный выбор даты по центру */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1.5">
         <button
           type="button"
           onClick={() => shift(-1)}
-          className="w-7 h-7 bg-slate-50 hover:bg-slate-100 active:bg-slate-200 border border-slate-200 rounded-lg text-slate-700 font-bold text-xs cursor-pointer shadow-2xs transition-colors flex items-center justify-center"
+          className="w-6 h-6 bg-slate-50 hover:bg-slate-100 active:bg-slate-200 border border-slate-200 rounded-md text-slate-700 font-bold text-[11px] cursor-pointer shadow-2xs transition-colors flex items-center justify-center"
           aria-label="Предыдущий период"
         >
           ◀
         </button>
 
-        <label className="flex items-center gap-1.5 px-3 py-1 bg-slate-50 border border-slate-200 rounded-lg cursor-pointer hover:border-slate-300 transition-colors">
+        <label className="flex items-center gap-1 px-2.5 py-0.5 bg-slate-50 border border-slate-200 rounded-md cursor-pointer hover:border-slate-300 transition-colors">
           <input
             type="date"
             value={date}
@@ -139,8 +136,8 @@ export function DateNav({
             onChange={(e) => e.target.value && onChange(e.target.value)}
             className="sr-only"
           />
-          <span className="material-symbols-outlined text-sky-600 text-[16px]">calendar_today</span>
-          <span className="text-xs sm:text-sm font-black text-slate-900 uppercase hover:text-sky-700 transition-colors whitespace-nowrap">
+          <span className="material-symbols-outlined text-sky-600 text-[15px]">calendar_today</span>
+          <span className="text-xs font-black text-slate-900 uppercase hover:text-sky-700 transition-colors whitespace-nowrap">
             {period === 'day' &&
               new Date(date + 'T12:00:00').toLocaleDateString('ru-RU', {
                 day: 'numeric',
@@ -160,7 +157,7 @@ export function DateNav({
               })}
           </span>
           {period === 'day' && (
-            <span className="text-xs font-semibold text-slate-500 whitespace-nowrap hidden sm:inline capitalize">
+            <span className="text-[11px] font-semibold text-slate-500 whitespace-nowrap hidden sm:inline capitalize">
               (
               {new Date(date + 'T12:00:00').toLocaleDateString('ru-RU', {
                 weekday: 'short',
@@ -186,7 +183,7 @@ export function DateNav({
           type="button"
           onClick={() => shift(1)}
           disabled={date >= today}
-          className="w-7 h-7 bg-slate-50 hover:bg-slate-100 active:bg-slate-200 border border-slate-200 rounded-lg text-slate-700 font-bold text-xs cursor-pointer shadow-2xs transition-colors flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed"
+          className="w-6 h-6 bg-slate-50 hover:bg-slate-100 active:bg-slate-200 border border-slate-200 rounded-md text-slate-700 font-bold text-[11px] cursor-pointer shadow-2xs transition-colors flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed"
           aria-label="Следующий период"
         >
           ▶
@@ -195,8 +192,8 @@ export function DateNav({
 
       {/* Поиск по номеру рейса: вводишь номер рейса и он выходит сразу */}
       {onTripSearchChange && (
-        <div className="relative flex items-center min-w-[140px] sm:min-w-[170px] max-w-[210px] w-full sm:w-auto">
-          <span className="material-symbols-outlined absolute left-2 text-slate-400 text-[16px] pointer-events-none select-none">
+        <div className="relative flex items-center min-w-[130px] sm:min-w-[160px] max-w-[195px] w-full sm:w-auto">
+          <span className="material-symbols-outlined absolute left-2 text-slate-400 text-[14px] pointer-events-none select-none">
             search
           </span>
           <input
@@ -204,13 +201,13 @@ export function DateNav({
             value={tripSearch}
             onChange={(e) => onTripSearchChange(e.target.value)}
             placeholder="Поиск по № рейса..."
-            className="w-full pl-7 pr-6 py-1 bg-slate-50 hover:bg-slate-100 focus:bg-white border border-slate-200 focus:border-sky-500 rounded-lg text-xs font-bold text-slate-900 placeholder:text-slate-400 outline-none transition-all shadow-2xs"
+            className="w-full pl-6 pr-5 py-0.5 bg-slate-50 hover:bg-slate-100 focus:bg-white border border-slate-200 focus:border-sky-500 rounded-md text-[11px] font-bold text-slate-900 placeholder:text-slate-400 outline-none transition-all shadow-2xs"
           />
           {tripSearch && (
             <button
               type="button"
               onClick={() => onTripSearchChange('')}
-              className="absolute right-1.5 text-slate-400 hover:text-slate-700 text-xs font-bold cursor-pointer p-0.5"
+              className="absolute right-1.5 text-slate-400 hover:text-slate-700 text-[11px] font-bold cursor-pointer p-0.5"
               title="Очистить поиск"
             >
               ✕
@@ -221,7 +218,7 @@ export function DateNav({
 
       {/* Быстрые месяцы / недели справа */}
       {period !== 'week' ? (
-        <div className="flex items-center gap-1 overflow-x-auto text-[11px] font-bold">
+        <div className="flex items-center gap-0.5 overflow-x-auto text-[11px] font-bold">
           {months.map((m) => {
             const active = m.month === curMonth && m.year === curYear;
             return (
@@ -230,7 +227,7 @@ export function DateNav({
                 key={`${m.year}-${m.month}`}
                 onClick={() => goMonth(m.year, m.month)}
                 className={cn(
-                  'px-2 py-1 rounded-md transition-all whitespace-nowrap cursor-pointer',
+                  'px-1.5 py-0.5 rounded-md transition-all whitespace-nowrap cursor-pointer',
                   active
                     ? 'bg-sky-100 text-sky-900 border border-sky-300 font-black'
                     : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100',
@@ -242,7 +239,7 @@ export function DateNav({
           })}
         </div>
       ) : (
-        <div className="flex items-center gap-1 overflow-x-auto">
+        <div className="flex items-center gap-0.5 overflow-x-auto">
           {weeks.map((w) => {
             const active = getWeekDates(date).weekStart === w.date;
             return (

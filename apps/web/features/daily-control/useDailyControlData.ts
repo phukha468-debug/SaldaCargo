@@ -403,6 +403,10 @@ export function useDailyControlData({
         toW = input.manualWallet === 'safe' ? CASH_ID : BANK_ID;
       }
 
+      const nowLocalYmd = new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 10);
+      const manualTxDate =
+        selectedDate === nowLocalYmd ? new Date().toISOString() : `${selectedDate}T12:00:00.000Z`;
+
       const res = await fetch('/api/finance/categorize-op', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -414,7 +418,7 @@ export function useDailyControlData({
           category_id: input.manualCategoryId || null,
           from_wallet_id: fromW,
           to_wallet_id: toW,
-          transaction_date: `${selectedDate}T12:00:00.000Z`,
+          transaction_date: manualTxDate,
           obligation_id: input.manualObligationId || null,
           trip_order_id: input.manualTripOrderId || null,
         }),
