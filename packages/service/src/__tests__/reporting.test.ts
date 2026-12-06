@@ -256,4 +256,36 @@ describe('Fuel Pools (Cube 60₽/L & Fuel Card) and Clean Business Reporting', (
     // Итого для «Ревью → История» вне авто = 125 000 + 20 000 = 145 000 ₽
     expect(report.totalReviewBusinessOverhead).toBe(145000);
   });
+
+  it('classifies T-Bank SBP and transfer fees into bank_commission instead of other', () => {
+    const sbpFee: ReportTransactionRow = {
+      id: 'tx-sbp-fee',
+      direction: 'expense',
+      amount: '42.00',
+      from_wallet_id: FINANCIAL_WALLETS.BANK,
+      description:
+        'Плата за пополнение по операции СБП 2161983890. Терминал IP NIGAMEDYANOV ALEKSA',
+      category: { code: 'OTHER_EXPENSE', name: 'Прочий расход' },
+      lifecycle_status: 'approved',
+      settlement_status: 'completed',
+    };
+
+    const commCatTx: ReportTransactionRow = {
+      id: 'tx-bank-comm',
+      direction: 'expense',
+      amount: '17.00',
+      from_wallet_id: FINANCIAL_WALLETS.BANK,
+      description: 'Комиссия за внешний банковский перевод',
+      category: { code: 'COMMISSION', name: 'Комиссия банка' },
+      lifecycle_status: 'approved',
+      settlement_status: 'completed',
+    };
+
+    expect(classifyBusinessExpenseGroup(sbpFee)).toBe('bank_commission');
+    expect(classifyBusinessExpenseGroup(commCatTx)).toBe('bank_commission');
+
+    const report = aggregateCompanyCashExpenses([sbpFee, commCatTx]);
+    expect(report.byGroup.bank_commission).toBe(59);
+    expect(report.byGroup.other).toBe(0);
+  });
 });

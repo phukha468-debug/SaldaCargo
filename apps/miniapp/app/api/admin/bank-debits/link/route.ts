@@ -3,7 +3,12 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createMiniappApiHandler } from '@/lib/api';
-import { invalidateWalletsCache, resolveOrganizationFinanceIds } from '@saldacargo/domain-service';
+import {
+  findUnlinkedExactPayrollMatch,
+  invalidateWalletsCache,
+  resolveOrganizationFinanceIds,
+  syncLinkedTransactionsToBankWallet,
+} from '@saldacargo/domain-service';
 import { toIdempotencyUuid } from '@saldacargo/shared';
 
 const FALLBACK_BANK_ID = '10000000-0000-0000-0000-000000000001';
@@ -102,6 +107,14 @@ export const POST = createMiniappApiHandler(
         return NextResponse.json({ error: linkErr.message }, { status: 500 });
       }
 
+      await syncLinkedTransactionsToBankWallet(supabase, {
+        organizationId,
+        bankWalletId,
+        cashWalletId: financeIds.cashId,
+        allocations: body.allocations,
+      });
+
+      invalidateWalletsCache(organizationId);
       return NextResponse.json({
         success: true,
         mode: 'link_existing',
@@ -113,6 +126,7 @@ export const POST = createMiniappApiHandler(
       const txDate = body.bank_operation_date || new Date().toISOString();
       const createdTxs: any[] = [];
       const createdLinks: any[] = [];
+      const matchedExistingIds = new Set<string>();
 
       for (let i = 0; i < body.items.length; i++) {
         const item = body.items[i]!;
@@ -123,30 +137,54 @@ export const POST = createMiniappApiHandler(
             : item.target_pool === 'fuel_card'
               ? financeIds.fuelCardId
               : null;
-        const { data: tx, error: txErr } = await (supabase.from('transactions') as any)
-          .insert({
-            organization_id: organizationId,
-            direction: 'expense',
-            amount: item.amount.toFixed(2),
-            category_id: item.category_id || DEFAULT_OTHER_EXPENSE_CAT,
-            from_wallet_id: bankWalletId,
-            to_wallet_id: targetPoolWallet,
-            description: item.description.trim(),
-            lifecycle_status: 'approved',
-            settlement_status: 'completed',
-            transaction_date: txDate,
-            created_at: txDate,
-            idempotency_key: idempKey,
-            created_by: actorId,
-          })
-          .select('*')
-          .single();
 
-        if (txErr || !tx) {
-          return NextResponse.json(
-            { error: txErr?.message || 'Ошибка создания транзакции' },
-            { status: 500 },
-          );
+        let tx: any = null;
+        if (!targetPoolWallet) {
+          const existingPayroll = await findUnlinkedExactPayrollMatch(supabase, {
+            organizationId,
+            amount: item.amount,
+            txDateIso: txDate,
+            excludeTxIds: matchedExistingIds,
+          });
+          if (existingPayroll) {
+            matchedExistingIds.add(existingPayroll.id);
+            await syncLinkedTransactionsToBankWallet(supabase, {
+              organizationId,
+              bankWalletId,
+              cashWalletId: financeIds.cashId,
+              allocations: [{ transaction_id: existingPayroll.id, allocated_amount: item.amount }],
+            });
+            tx = existingPayroll;
+          }
+        }
+
+        if (!tx) {
+          const { data: insertedTx, error: txErr } = await (supabase.from('transactions') as any)
+            .insert({
+              organization_id: organizationId,
+              direction: 'expense',
+              amount: item.amount.toFixed(2),
+              category_id: item.category_id || DEFAULT_OTHER_EXPENSE_CAT,
+              from_wallet_id: bankWalletId,
+              to_wallet_id: targetPoolWallet,
+              description: item.description.trim(),
+              lifecycle_status: 'approved',
+              settlement_status: 'completed',
+              transaction_date: txDate,
+              created_at: txDate,
+              idempotency_key: idempKey,
+              created_by: actorId,
+            })
+            .select('*')
+            .single();
+
+          if (txErr || !insertedTx) {
+            return NextResponse.json(
+              { error: txErr?.message || 'Ошибка создания транзакции' },
+              { status: 500 },
+            );
+          }
+          tx = insertedTx;
         }
         createdTxs.push(tx);
 
@@ -182,7 +220,7 @@ export const POST = createMiniappApiHandler(
     // mode === 'batch_commissions'
     const { data: commCat } = await (supabase.from('transaction_categories') as any)
       .select('id, name')
-      .or('name.ilike.%банковск%,name.ilike.%комисси%')
+      .or('code.eq.COMMISSION,name.ilike.%банковск%,name.ilike.%комисси%')
       .limit(1)
       .maybeSingle();
 

@@ -3,10 +3,15 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { DEFAULT_ORGANIZATION_ID, FINANCIAL_WALLETS, toIdempotencyUuid } from '@saldacargo/shared';
-import { invalidateWalletsCache } from '@saldacargo/domain-service';
+import {
+  findUnlinkedExactPayrollMatch,
+  invalidateWalletsCache,
+  syncLinkedTransactionsToBankWallet,
+} from '@saldacargo/domain-service';
 import { invalidateDailyBalanceCache } from '../daily-balance/route';
 
 const BANK_ID = FINANCIAL_WALLETS.BANK;
+const CASH_ID = FINANCIAL_WALLETS.CASH;
 const FUEL_CARD_ID = FINANCIAL_WALLETS.FUEL_CARD;
 const FUEL_CUBE_ID = FINANCIAL_WALLETS.FUEL_CUBE;
 const DEFAULT_OTHER_EXPENSE_CAT = 'df1022df-4ea6-46fc-b9aa-f3c9eb4e7f30';
@@ -114,6 +119,15 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: linkErr.message }, { status: 500 });
       }
 
+      // Если привязанный расход был по ошибке проведён из Сейфа — переводим его на Р/С
+      await syncLinkedTransactionsToBankWallet(supabase, {
+        organizationId,
+        bankWalletId: BANK_ID,
+        cashWalletId: CASH_ID,
+        allocations: body.allocations,
+      });
+
+      invalidateWalletsCache(organizationId);
       invalidateDailyBalanceCache();
       return NextResponse.json({
         success: true,
@@ -126,6 +140,7 @@ export async function POST(req: Request) {
       const txDate = body.bank_operation_date || new Date().toISOString();
       const createdTxs: any[] = [];
       const createdLinks: any[] = [];
+      const matchedExistingIds = new Set<string>();
 
       for (let i = 0; i < body.items.length; i++) {
         const item = body.items[i]!;
@@ -136,30 +151,56 @@ export async function POST(req: Request) {
             : item.target_pool === 'fuel_card'
               ? FUEL_CARD_ID
               : null;
-        const { data: tx, error: txErr } = await (supabase.from('transactions') as any)
-          .insert({
-            organization_id: organizationId,
-            direction: 'expense',
-            amount: item.amount.toFixed(2),
-            category_id: item.category_id || DEFAULT_OTHER_EXPENSE_CAT,
-            from_wallet_id: BANK_ID,
-            to_wallet_id: targetPoolWallet,
-            description: item.description.trim(),
-            lifecycle_status: 'approved',
-            settlement_status: 'completed',
-            transaction_date: txDate,
-            created_at: txDate,
-            idempotency_key: idempKey,
-            created_by: actorId,
-          })
-          .select('*')
-          .single();
 
-        if (txErr || !tx) {
-          return NextResponse.json(
-            { error: txErr?.message || 'Ошибка создания транзакции' },
-            { status: 500 },
-          );
+        // Антидубль: если за ±48ч уже есть непривязанная выплата ЗП на точно эту сумму —
+        // привязываем списание к ней (и переводим её кошелёк на Р/С) вместо создания дубля.
+        let tx: any = null;
+        if (!targetPoolWallet) {
+          const existingPayroll = await findUnlinkedExactPayrollMatch(supabase, {
+            organizationId,
+            amount: item.amount,
+            txDateIso: txDate,
+            excludeTxIds: matchedExistingIds,
+          });
+          if (existingPayroll) {
+            matchedExistingIds.add(existingPayroll.id);
+            await syncLinkedTransactionsToBankWallet(supabase, {
+              organizationId,
+              bankWalletId: BANK_ID,
+              cashWalletId: CASH_ID,
+              allocations: [{ transaction_id: existingPayroll.id, allocated_amount: item.amount }],
+            });
+            tx = existingPayroll;
+          }
+        }
+
+        if (!tx) {
+          const { data: insertedTx, error: txErr } = await (supabase.from('transactions') as any)
+            .insert({
+              organization_id: organizationId,
+              direction: 'expense',
+              amount: item.amount.toFixed(2),
+              category_id: item.category_id || DEFAULT_OTHER_EXPENSE_CAT,
+              from_wallet_id: BANK_ID,
+              to_wallet_id: targetPoolWallet,
+              description: item.description.trim(),
+              lifecycle_status: 'approved',
+              settlement_status: 'completed',
+              transaction_date: txDate,
+              created_at: txDate,
+              idempotency_key: idempKey,
+              created_by: actorId,
+            })
+            .select('*')
+            .single();
+
+          if (txErr || !insertedTx) {
+            return NextResponse.json(
+              { error: txErr?.message || 'Ошибка создания транзакции' },
+              { status: 500 },
+            );
+          }
+          tx = insertedTx;
         }
         createdTxs.push(tx);
 
@@ -211,7 +252,7 @@ export async function POST(req: Request) {
     // mode === 'batch_commissions'
     const { data: commCat } = await (supabase.from('transaction_categories') as any)
       .select('id, name')
-      .or('name.ilike.%банковск%,name.ilike.%комисси%')
+      .or('code.eq.COMMISSION,name.ilike.%банковск%,name.ilike.%комисси%')
       .limit(1)
       .maybeSingle();
 

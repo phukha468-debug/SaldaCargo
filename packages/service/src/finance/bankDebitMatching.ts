@@ -249,3 +249,116 @@ export function rankCandidateExpenses(
     return new Date(b.date).getTime() - new Date(a.date).getTime();
   });
 }
+
+/**
+ * При привязке банковского списания к существующим расходам переводит их кошелёк
+ * с «Сейф»/null на «Р/С Банк», если банковское списание полностью покрывает сумму расхода.
+ * Это исключает ложный минус в кассе, когда выплату ЗП/расход по ошибке провели из сейфа.
+ */
+export async function syncLinkedTransactionsToBankWallet(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  params: {
+    organizationId: string;
+    bankWalletId: string;
+    cashWalletId: string;
+    allocations: Array<{ transaction_id: string; allocated_amount: number }>;
+  },
+): Promise<string[]> {
+  const txIds = params.allocations.map((a) => a.transaction_id).filter(Boolean);
+  if (txIds.length === 0) return [];
+
+  const { data: txs } = await supabase
+    .from('transactions')
+    .select('id, amount, from_wallet_id')
+    .eq('organization_id', params.organizationId)
+    .in('id', txIds);
+
+  if (!Array.isArray(txs) || txs.length === 0) return [];
+
+  const allocByTx = new Map<string, number>();
+  for (const a of params.allocations) {
+    allocByTx.set(a.transaction_id, (allocByTx.get(a.transaction_id) ?? 0) + a.allocated_amount);
+  }
+
+  const switchedIds: string[] = [];
+  for (const tx of txs as Array<{
+    id: string;
+    amount: string | number;
+    from_wallet_id: string | null;
+  }>) {
+    const txAmount = parseFloat(String(tx.amount ?? '0')) || 0;
+    const allocated = allocByTx.get(tx.id) ?? 0;
+    const isCashOrEmpty = !tx.from_wallet_id || tx.from_wallet_id === params.cashWalletId;
+    if (isCashOrEmpty && txAmount > 0 && allocated >= txAmount - 0.01) {
+      const { error } = await supabase
+        .from('transactions')
+        .update({ from_wallet_id: params.bankWalletId })
+        .eq('id', tx.id)
+        .eq('organization_id', params.organizationId);
+      if (!error) {
+        switchedIds.push(tx.id);
+      }
+    }
+  }
+  return switchedIds;
+}
+
+/**
+ * Ищет непривязанную выплату зарплаты («Выплата зарплаты...») на точно такую же сумму
+ * в пределах ±48 часов, чтобы при разборе списания с Р/С (`create_and_link`) не создавать дубль.
+ */
+export async function findUnlinkedExactPayrollMatch(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  params: {
+    organizationId: string;
+    amount: number;
+    txDateIso: string;
+    excludeTxIds?: Set<string>;
+  },
+): Promise<{ id: string; from_wallet_id: string | null; description: string | null } | null> {
+  const centerMs = Date.parse(params.txDateIso);
+  if (!Number.isFinite(centerMs) || params.amount <= 0) return null;
+
+  const windowMs = 48 * 3600 * 1000;
+  const fromIso = new Date(centerMs - windowMs).toISOString();
+  const toIso = new Date(centerMs + windowMs).toISOString();
+
+  const { data: candidates } = await supabase
+    .from('transactions')
+    .select('id, amount, from_wallet_id, description, created_at')
+    .eq('organization_id', params.organizationId)
+    .eq('direction', 'expense')
+    .eq('lifecycle_status', 'approved')
+    .eq('settlement_status', 'completed')
+    .ilike('description', 'Выплата зарплаты%')
+    .gte('created_at', fromIso)
+    .lte('created_at', toIso)
+    .order('created_at', { ascending: false });
+
+  if (!Array.isArray(candidates) || candidates.length === 0) return null;
+
+  const exact = candidates.filter((c: { id: string; amount: string | number }) => {
+    if (params.excludeTxIds?.has(c.id)) return false;
+    const amt = parseFloat(String(c.amount ?? '0')) || 0;
+    return Math.abs(amt - params.amount) < 0.01;
+  });
+  if (exact.length === 0) return null;
+
+  const exactIds = exact.map((c: { id: string }) => c.id);
+  const { data: existingLinks } = await supabase
+    .from('bank_debit_links')
+    .select('transaction_id')
+    .eq('organization_id', params.organizationId)
+    .in('transaction_id', exactIds);
+
+  const linkedSet = new Set(
+    (Array.isArray(existingLinks) ? existingLinks : []).map(
+      (l: { transaction_id: string }) => l.transaction_id,
+    ),
+  );
+
+  const match = exact.find((c: { id: string }) => !linkedSet.has(c.id));
+  return match ?? null;
+}

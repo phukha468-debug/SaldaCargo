@@ -3,8 +3,13 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { syncTBankBalance, fetchTBankStatement, TBankOperation } from '@/lib/tbank';
 import { NextResponse } from 'next/server';
 import { DEFAULT_ORGANIZATION_ID, getMaxBotEnv } from '@saldacargo/shared';
-import { invalidateWalletsCache } from '@saldacargo/domain-service';
+import {
+  getIntegrationConfig,
+  invalidateWalletsCache,
+  type TBankIntegrationCredentials,
+} from '@saldacargo/domain-service';
 import { createWebApiHandler } from '@/lib/api';
+import { getVerifiedWebSession } from '@/lib/auth';
 
 const BANK_ID = '10000000-0000-0000-0000-000000000001';
 const CASH_ID = '10000000-0000-0000-0000-000000000002';
@@ -125,26 +130,54 @@ export async function GET(request: Request) {
     }
 
     const supabase = createAdminClient();
+    const session = await getVerifiedWebSession().catch(() => null);
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
 
     // 1. Fetch live T-Bank balance and bank statement operations
     let apiBalance: number | null = null;
     let isApiSynced = false;
     let tbankAccountNum = '';
     let bankStatementOps: TBankOperation[] = [];
+    let afterPeriodBankOps: TBankOperation[] = [];
     const isCurrentPeriod =
       period === 'day'
         ? date === todayYmd
         : new Date() >= new Date(rangeStart) && new Date() <= new Date(rangeEnd);
 
     const fromIso = rangeStart.replace('.000Z', 'Z');
-    // Для текущего периода не ограничиваем to жестко сутками, так как Т-Банк в выходные
-    // присваивает операциям дату клиринга понедельником (следующим рабочим днем)
-    const toIso = isCurrentPeriod ? undefined : rangeEnd.replace('.999Z', 'Z');
-
+    // Всегда запрашиваем выписку от начала периода до текущего момента (без жёсткого `to`),
+    // чтобы: (1) корректно поймать клиринг выходных дней, и (2) для прошлых периодов
+    // точно восстановить реальный остаток Р/С на конец/начало периода от живого баланса Т-Банка.
     try {
-      const syncPromise = isCurrentPeriod ? syncTBankBalance() : Promise.resolve(null);
-      const statementPromise = fetchTBankStatement(fromIso, toIso);
-      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000));
+      const tbankIntegration = await getIntegrationConfig<TBankIntegrationCredentials>(
+        supabase,
+        organizationId,
+        'tbank',
+      ).catch(() => null);
+
+      const tbankToken = tbankIntegration?.isEnabled
+        ? tbankIntegration.credentials.token || undefined
+        : undefined;
+      const tbankAcc =
+        tbankIntegration?.credentials.account_number ||
+        (typeof tbankIntegration?.config.account_number === 'string'
+          ? tbankIntegration.config.account_number
+          : undefined);
+
+      const syncPromise = syncTBankBalance(forceRefresh, {
+        token: tbankToken,
+        accountNumber: tbankAcc,
+        cacheKey: organizationId,
+        allowEnvFallback: organizationId === DEFAULT_ORGANIZATION_ID,
+      });
+      const statementPromise = fetchTBankStatement(
+        fromIso,
+        undefined,
+        tbankToken,
+        tbankAcc,
+        forceRefresh,
+      );
+      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000));
 
       const [syncResult, statementResult] = await Promise.all([
         Promise.race([syncPromise, timeoutPromise]) as any,
@@ -169,11 +202,19 @@ export async function GET(request: Request) {
 
         if (period === 'day') {
           bankStatementOps = statementResult.filter((op: any) => getOpLocalDate(op) === date);
+          if (!isCurrentPeriod) {
+            afterPeriodBankOps = statementResult.filter((op: any) => getOpLocalDate(op) > date);
+          }
         } else {
           bankStatementOps = statementResult.filter((op: any) => {
             const opDate = getOpLocalDate(op);
             return opDate >= displayRangeStart && opDate <= displayRangeEnd;
           });
+          if (!isCurrentPeriod) {
+            afterPeriodBankOps = statementResult.filter(
+              (op: any) => getOpLocalDate(op) > displayRangeEnd,
+            );
+          }
         }
       }
     } catch (e) {
@@ -246,15 +287,27 @@ export async function GET(request: Request) {
     ]);
     const bankDebitLinks = bankDebitLinksRes?.error ? [] : (bankDebitLinksRes?.data ?? []);
 
-    // 3. Последний подтвержденный аудит ДО начала текущего периода (базовая точка отсчета)
-    const { data: priorAudit } = await (supabase.from('daily_finance_audits') as any)
-      .select('*')
-      .eq('status', 'confirmed')
-      .lt('date', date)
-      .order('date', { ascending: false })
-      .order('audited_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    // 3. Последний подтвержденный аудит ДО начала текущего периода (displayRangeStart)
+    // и последний подтвержденный аудит ВНУТРИ текущего периода (для корректного итога недели/месяца)
+    const [{ data: priorAudit }, { data: latestAuditInPeriod }] = await Promise.all([
+      (supabase.from('daily_finance_audits') as any)
+        .select('*')
+        .eq('status', 'confirmed')
+        .lt('date', displayRangeStart)
+        .order('date', { ascending: false })
+        .order('audited_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      (supabase.from('daily_finance_audits') as any)
+        .select('*')
+        .eq('status', 'confirmed')
+        .gte('date', displayRangeStart)
+        .lte('date', displayRangeEnd)
+        .order('date', { ascending: false })
+        .order('audited_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
 
     const auditCutoff =
       priorAudit?.audited_at ||
@@ -432,7 +485,7 @@ export async function GET(request: Request) {
     for (const tx of filteredDayTxs) {
       const amt = parseFloat(tx.amount ?? '0');
       if (tx.direction === 'income') {
-        if (tx.to_wallet_id === BANK_ID) bankDayIn += amt;
+        if (tx.to_wallet_id === BANK_ID && !tx.trip_order_id) bankDayIn += amt;
         else if (tx.to_wallet_id === CASH_ID && tx.category_id !== CASH_COLLECT_CAT)
           cashDayIn += amt;
         else if (tx.to_wallet_id === FUEL_CARD_ID) fuelDayIn += amt;
@@ -473,25 +526,31 @@ export async function GET(request: Request) {
       bankDayOut = apiOpOut;
     }
 
+    const afterPeriodBankIn = afterPeriodBankOps
+      .filter((op: any) => op.typeOfOperation === 'Credit')
+      .reduce((s: number, op: any) => s + (op.operationAmount || op.rubleAmount || 0), 0);
+    const afterPeriodBankOut = afterPeriodBankOps
+      .filter((op: any) => op.typeOfOperation === 'Debit')
+      .reduce((s: number, op: any) => s + (op.operationAmount || op.rubleAmount || 0), 0);
+
     const eveningBankCalc = morningBank + bankDayIn - bankDayOut;
-    const actualEveningBank = isCurrentPeriod && apiBalance !== null ? apiBalance : eveningBankCalc;
+    // Если есть живой баланс Т-Банка — всегда считаем реальные остатки от него
+    // (для текущего периода напрямую, для прошлого — вычитая движения после конца периода).
+    const actualEveningBank =
+      apiBalance !== null
+        ? isCurrentPeriod
+          ? apiBalance
+          : apiBalance - afterPeriodBankIn + afterPeriodBankOut
+        : eveningBankCalc;
     const actualMorningBank =
-      isCurrentPeriod && apiBalance !== null
-        ? actualEveningBank - bankDayIn + bankDayOut
-        : morningBank;
+      apiBalance !== null ? actualEveningBank - bankDayIn + bankDayOut : morningBank;
 
-    // Честный расчет остатков Сейфа и Топливной карты: Утро + Приход − Расход = Вечер
-    let actualMorningCash = morningCash;
+    // Честный расчет остатков Сейфа и Топливной карты:
+    // Начало периода = аудит до displayRangeStart + движения до rangeStart.
+    // Конец периода = если внутри периода был подтвержденный аудит (например, сверка сейфа 5 дек),
+    // считаем от последнего подтвержденного аудита + движения строго после audited_at.
+    const actualMorningCash = morningCash;
     let actualEveningCash = morningCash + cashDayIn - cashDayOut;
-
-    if (
-      auditRow &&
-      auditRow.safe_cash_actual !== undefined &&
-      auditRow.safe_cash_actual !== null &&
-      auditRow.status === 'confirmed'
-    ) {
-      actualEveningCash = Number(auditRow.safe_cash_actual);
-    }
 
     const actualMorningFuel = Math.max(0, morningFuel);
     const actualMorningCube = Math.max(0, morningCube);
@@ -499,13 +558,60 @@ export async function GET(request: Request) {
     const cubeLiters = Math.round(actualEveningCube / CUBE_PRICE_PER_LITER);
     let actualEveningFuel = Math.max(0, morningFuel + fuelDayIn - fuelDayOut);
 
-    if (
-      auditRow &&
-      auditRow.fuel_card_balance !== undefined &&
-      auditRow.fuel_card_balance !== null &&
-      auditRow.status === 'confirmed'
-    ) {
-      actualEveningFuel = Math.max(0, Number(auditRow.fuel_card_balance));
+    const effectiveEndAudit =
+      auditRow?.status === 'confirmed' ? auditRow : latestAuditInPeriod || null;
+
+    if (effectiveEndAudit) {
+      const endAuditMs = effectiveEndAudit.audited_at
+        ? Date.parse(effectiveEndAudit.audited_at)
+        : Date.parse(`${effectiveEndAudit.date}T19:00:00Z`);
+
+      let cashAfterIn = 0;
+      let cashAfterOut = 0;
+      let fuelAfterIn = 0;
+      let fuelAfterOut = 0;
+
+      for (const c of cleanDayCollections) {
+        if (Date.parse(c.created_at) > endAuditMs) {
+          cashAfterIn += parseFloat(c.amount ?? '0');
+        }
+      }
+      for (const tx of filteredDayTxs) {
+        const txMs = Date.parse(tx.created_at);
+        if (!Number.isFinite(txMs) || txMs <= endAuditMs) continue;
+        const amt = parseFloat(tx.amount ?? '0');
+        if (tx.direction === 'income') {
+          if (tx.to_wallet_id === CASH_ID && tx.category_id !== CASH_COLLECT_CAT)
+            cashAfterIn += amt;
+          else if (tx.to_wallet_id === FUEL_CARD_ID) fuelAfterIn += amt;
+        } else if (tx.direction === 'expense') {
+          if (tx.from_wallet_id === CASH_ID) cashAfterOut += amt;
+          else if (tx.from_wallet_id === FUEL_CARD_ID) fuelAfterOut += amt;
+          if (tx.to_wallet_id === FUEL_CARD_ID) fuelAfterIn += amt;
+        } else if (tx.direction === 'transfer') {
+          if (tx.from_wallet_id === CASH_ID) cashAfterOut += amt;
+          else if (tx.from_wallet_id === FUEL_CARD_ID) fuelAfterOut += amt;
+          if (tx.to_wallet_id === CASH_ID && tx.category_id !== CASH_COLLECT_CAT)
+            cashAfterIn += amt;
+          else if (tx.to_wallet_id === FUEL_CARD_ID) fuelAfterIn += amt;
+        }
+      }
+
+      if (
+        effectiveEndAudit.safe_cash_actual !== undefined &&
+        effectiveEndAudit.safe_cash_actual !== null
+      ) {
+        actualEveningCash = Number(effectiveEndAudit.safe_cash_actual) + cashAfterIn - cashAfterOut;
+      }
+      if (
+        effectiveEndAudit.fuel_card_balance !== undefined &&
+        effectiveEndAudit.fuel_card_balance !== null
+      ) {
+        actualEveningFuel = Math.max(
+          0,
+          Number(effectiveEndAudit.fuel_card_balance) + fuelAfterIn - fuelAfterOut,
+        );
+      }
     }
 
     // Привязанные движения по складу запчастей (Гараж)
@@ -604,7 +710,9 @@ export async function GET(request: Request) {
       calendar_overrides: calendarOverrides ?? [],
     };
 
-    dailyBalanceCache.set(cacheKey, { data: result, timestamp: Date.now() });
+    if (isApiSynced) {
+      dailyBalanceCache.set(cacheKey, { data: result, timestamp: Date.now() });
+    }
 
     return NextResponse.json(result, {
       headers: {

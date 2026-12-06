@@ -5,6 +5,7 @@ import {
   isBankCommissionOp,
   isPersonalWithdrawalBankOp,
   rankCandidateExpenses,
+  syncLinkedTransactionsToBankWallet,
 } from '../finance/bankDebitMatching';
 
 function makeOp(overrides: Partial<TBankOperation> = {}): TBankOperation {
@@ -119,5 +120,46 @@ describe('bankDebitMatching', () => {
     expect(ranked).toHaveLength(2);
     expect(ranked[0]?.id).toBe('tx-2');
     expect(ranked[0]?.isExactAmountMatch).toBe(true);
+  });
+
+  it('switches accidentally cash-paid linked transactions to bank wallet when fully covered', async () => {
+    const updated: Array<{ id: string; payload: Record<string, unknown> }> = [];
+    const mockSupabase = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            in: async () => ({
+              data: [
+                { id: 'tx-cash', amount: '2333.00', from_wallet_id: 'wallet-cash' },
+                { id: 'tx-partial', amount: '5000.00', from_wallet_id: 'wallet-cash' },
+                { id: 'tx-bank', amount: '1000.00', from_wallet_id: 'wallet-bank' },
+              ],
+            }),
+          }),
+        }),
+        update: (payload: Record<string, unknown>) => ({
+          eq: (_col: string, id: string) => ({
+            eq: async () => {
+              updated.push({ id, payload });
+              return { error: null };
+            },
+          }),
+        }),
+      }),
+    };
+
+    const switched = await syncLinkedTransactionsToBankWallet(mockSupabase, {
+      organizationId: 'org-1',
+      bankWalletId: 'wallet-bank',
+      cashWalletId: 'wallet-cash',
+      allocations: [
+        { transaction_id: 'tx-cash', allocated_amount: 2333 },
+        { transaction_id: 'tx-partial', allocated_amount: 2000 },
+        { transaction_id: 'tx-bank', allocated_amount: 1000 },
+      ],
+    });
+
+    expect(switched).toEqual(['tx-cash']);
+    expect(updated).toEqual([{ id: 'tx-cash', payload: { from_wallet_id: 'wallet-bank' } }]);
   });
 });

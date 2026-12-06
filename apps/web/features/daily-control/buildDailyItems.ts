@@ -410,8 +410,14 @@ export function buildDailyExpenses({
     if (
       desc.includes('комисси') ||
       cat.includes('комисси') ||
+      tx.category?.code?.toUpperCase() === 'COMMISSION' ||
       desc.includes('за входящий перевод') ||
-      desc.includes('плата за обслуживание')
+      desc.includes('плата за обслуживание') ||
+      desc.includes('плата за пополнение') ||
+      desc.includes('пополнение по операции сбп') ||
+      desc.includes('плата за перевод') ||
+      desc.includes('оповещени') ||
+      desc.includes('эквайринг')
     ) {
       bankCommissions.push({
         id: tx.id,
