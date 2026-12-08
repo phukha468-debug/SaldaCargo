@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
+import { invalidateWalletsCache, rollbackPayrollSettlement } from '@saldacargo/domain-service';
 import { NextResponse } from 'next/server';
 
 const ALLOWED_CATEGORY_IDS = [
@@ -47,13 +48,15 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ txId: 
   return NextResponse.json({ ok: true });
 }
 
-/** DELETE /api/staff/transactions/[txId] — удалить транзакцию (только ADVANCE или pending PAYROLL) */
+/** DELETE /api/staff/transactions/[txId] — аннулировать транзакцию ЗП/аванса (soft-delete + откат выплаты) */
 export async function DELETE(_req: Request, { params }: { params: Promise<{ txId: string }> }) {
   const { txId } = await params;
   const supabase = createAdminClient();
 
   const { data: tx, error: fetchErr } = await (supabase.from('transactions') as any)
-    .select('id, category_id, settlement_status')
+    .select(
+      'id, organization_id, category_id, direction, amount, description, photo_url, from_wallet_id, related_user_id, lifecycle_status, settlement_status, created_at',
+    )
     .eq('id', txId)
     .single();
 
@@ -63,8 +66,25 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ txId
   if (!ALLOWED_CATEGORY_IDS.includes(tx.category_id)) {
     return NextResponse.json({ error: 'Удаление запрещено для этой категории' }, { status: 403 });
   }
+  if (tx.lifecycle_status === 'cancelled') {
+    return NextResponse.json({ error: 'Транзакция уже аннулирована' }, { status: 409 });
+  }
 
-  const { error } = await (supabase.from('transactions') as any).delete().eq('id', txId);
+  const { error } = await (supabase.from('transactions') as any)
+    .update({
+      lifecycle_status: 'cancelled',
+      cancelled_reason: 'Аннулировано администратором в истории сотрудника',
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', txId);
+
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ ok: true });
+
+  const payrollRollback = await rollbackPayrollSettlement(supabase as any, tx);
+
+  if (tx.organization_id) {
+    invalidateWalletsCache(tx.organization_id);
+  }
+
+  return NextResponse.json({ ok: true, payroll_rollback: payrollRollback });
 }

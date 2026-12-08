@@ -102,10 +102,35 @@ export function PayrollHistoryModal({
   }
 
   async function handleDelete(txId: string, label: string) {
-    if (!confirm(`Удалить запись «${label}»? Это действие необратимо.`)) return;
+    if (!confirm(`Удалить запись «${label}»?`)) return;
     setSaving(true);
     try {
       const r = await fetch(`/api/staff/transactions/${txId}`, { method: 'DELETE' });
+      const json = await r.json();
+      if (!r.ok) throw new Error(json.error ?? 'Ошибка');
+      onChanged();
+    } catch (e: unknown) {
+      alert('Ошибка: ' + (e instanceof Error ? e.message : String(e)));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleCancelPayout(txId: string, label: string) {
+    if (
+      !confirm(
+        `Аннулировать выплату «${label}»? Связанные начисления ЗП вернутся в статус «Не оплачено».`,
+      )
+    ) {
+      return;
+    }
+    setSaving(true);
+    try {
+      const r = await fetch(`/api/transactions/${txId}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'Аннулировано администратором в истории выплат ЗП' }),
+      });
       const json = await r.json();
       if (!r.ok) throw new Error(json.error ?? 'Ошибка');
       onChanged();
@@ -308,7 +333,7 @@ export function PayrollHistoryModal({
                     return (
                       <div
                         key={tx.id}
-                        className="bg-white rounded-2xl p-4.5 border border-slate-200 shadow-xs flex items-start justify-between gap-4 hover:border-slate-300 transition-colors"
+                        className="bg-white rounded-2xl p-4.5 border border-slate-200 shadow-xs flex items-start justify-between gap-4 hover:border-slate-300 transition-colors group"
                       >
                         <div className="flex items-start gap-3">
                           <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 shrink-0 mt-0.5">
@@ -326,10 +351,21 @@ export function PayrollHistoryModal({
                             </p>
                           </div>
                         </div>
-                        <div className="text-right shrink-0">
+                        <div className="text-right shrink-0 flex flex-col items-end gap-1.5">
                           <span className="text-lg font-black text-blue-600">
                             -&nbsp;{parseFloat(tx.amount || '0').toLocaleString('ru-RU')} ₽
                           </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCancelPayout(tx.id, tx.description || 'Выплата зарплаты')
+                            }
+                            disabled={saving}
+                            className="text-slate-400 hover:text-rose-600 opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded-lg hover:bg-rose-50 cursor-pointer disabled:opacity-50"
+                            title="Аннулировать выплату и вернуть начисления в «Не оплачено»"
+                          >
+                            <span className="material-symbols-outlined text-[16px]">delete</span>
+                          </button>
                         </div>
                       </div>
                     );

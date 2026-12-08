@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
+import { invalidateWalletsCache, rollbackPayrollSettlement } from '@saldacargo/domain-service';
 import { NextResponse } from 'next/server';
 
 /** PATCH /api/transactions/[id] — обновить описание, категорию или контрагента */
@@ -46,7 +47,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   // Проверяем, что транзакция существует и не аннулирована ранее
   const { data: existing, error: fetchErr } = await (supabase.from('transactions') as any)
     .select(
-      'id, lifecycle_status, idempotency_key, category_id, direction, amount, description, trip_order_id, photo_url, counterparty_id, created_at',
+      'id, organization_id, lifecycle_status, idempotency_key, category_id, direction, amount, description, trip_order_id, photo_url, counterparty_id, from_wallet_id, related_user_id, created_at',
     )
     .eq('id', id)
     .single();
@@ -283,9 +284,14 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   // ============================================================
   // 3. ОТКАТ ЗАРПЛАТ И АВАНСОВ
   // ============================================================
+  const payrollRollback = await rollbackPayrollSettlement(supabase as any, existing);
+
   if (
+    !payrollRollback.rolledBack &&
     existing.idempotency_key &&
-    (existing.category_id === WALLET_TRANSFER_CAT || existing.category_id === ADVANCE_CATEGORY_ID)
+    (existing.category_id === WALLET_TRANSFER_CAT ||
+      existing.category_id === ADVANCE_CATEGORY_ID ||
+      PAYROLL_CATEGORY_IDS.includes(existing.category_id))
   ) {
     const { data: batchTxs } = await (supabase.from('transactions') as any)
       .select('id, category_id')
@@ -293,12 +299,16 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
 
     if (batchTxs) {
       const payrollIds = batchTxs
-        .filter((t: any) => PAYROLL_CATEGORY_IDS.includes(t.category_id))
+        .filter((t: any) => t.id !== id && PAYROLL_CATEGORY_IDS.includes(t.category_id))
         .map((t: any) => t.id);
 
       if (payrollIds.length > 0) {
         await (supabase.from('transactions') as any)
-          .update({ settlement_status: 'pending', idempotency_key: null })
+          .update({
+            settlement_status: 'pending',
+            employee_confirmed: false,
+            idempotency_key: null,
+          })
           .in('id', payrollIds);
       }
 
@@ -318,5 +328,12 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     }
   }
 
-  return NextResponse.json({ ok: true });
+  if (existing.organization_id) {
+    invalidateWalletsCache(existing.organization_id);
+  }
+
+  return NextResponse.json({
+    ok: true,
+    payroll_rollback: payrollRollback,
+  });
 }

@@ -9,6 +9,7 @@ export * from './providers/email';
 export * from './telematics';
 export * from './documents';
 export * from './shuttle';
+export * from './payroll';
 
 /**
  * Вычисляет фактическое время работы из сегментов таймера.

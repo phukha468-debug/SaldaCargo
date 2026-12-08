@@ -2,7 +2,12 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getVerifiedWebSession, getVerifiedWebUserId } from '@/lib/auth';
 import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
-import { invalidateWalletsCache } from '@saldacargo/domain-service';
+import {
+  buildPayrollSettlementMeta,
+  invalidateWalletsCache,
+  type PayrollSettledHoldMeta,
+  type PayrollSplitAccrualMeta,
+} from '@saldacargo/domain-service';
 import { NextResponse } from 'next/server';
 
 const ADVANCE_CATEGORY_ID = 'a0000000-0000-0000-0000-000000000001';
@@ -299,7 +304,7 @@ export async function POST(request: Request) {
 
       // Активные зафиксированные переносы подотчёта (holds)
       (supabase.from('transactions') as any)
-        .select('id, amount')
+        .select('id, amount, description')
         .eq('category_id', CASH_COLLECT_CAT)
         .eq('settlement_status', 'pending')
         .neq('lifecycle_status', 'cancelled')
@@ -558,6 +563,84 @@ export async function POST(request: Request) {
         ? body.idempotency_key
         : crypto.randomUUID();
 
+    // Предварительно генерируем ключи всех транзакций пачки для точного отката при удалении
+    const splitPayoutKeys =
+      actualPayout > 0 && splits.length > 0
+        ? splits.map((_, idx) => (idx === 0 ? baseBatchKey : crypto.randomUUID()))
+        : [];
+    const nettingKey = nettedAmount > 0 ? crypto.randomUUID() : null;
+    const offsetKey = actualOffset > 0 ? crypto.randomUUID() : null;
+    const relatedPayoutKeys = [
+      ...splitPayoutKeys,
+      ...(nettingKey ? [nettingKey] : []),
+      ...(offsetKey ? [offsetKey] : []),
+    ];
+
+    const splitRemainder = splitTxn ? parseFloat(splitTxn.amount ?? '0') - splitNeeded : 0;
+    const remainderIdempotencyKey = splitTxn && splitRemainder > 0.001 ? crypto.randomUUID() : null;
+    const splitAccrualMeta: PayrollSplitAccrualMeta | undefined = splitTxn
+      ? {
+          id: String(splitTxn.id),
+          original_amount: parseFloat(splitTxn.amount ?? '0').toFixed(2),
+          remainder_idempotency_key: remainderIdempotencyKey ?? '',
+        }
+      : undefined;
+
+    const settledHoldsMeta: PayrollSettledHoldMeta[] = [];
+    if ((nettedAmount > 0 || body.collect_surplus) && ((activeHolds as any[]) ?? []).length > 0) {
+      const holdList = (activeHolds as any[]) ?? [];
+      let toDeduct =
+        nettedAmount + (body.collect_surplus ? Math.max(0, uncollectedCash - nettedAmount) : 0);
+
+      for (const h of holdList) {
+        if (toDeduct <= 0) break;
+        const hAmt = parseFloat(h.amount ?? '0');
+        if (toDeduct >= hAmt - 0.001) {
+          settledHoldsMeta.push({
+            id: String(h.id),
+            deducted_amount: hAmt.toFixed(2),
+            was_full: true,
+          });
+          ops.push(
+            (supabase.from('transactions') as any)
+              .update({
+                settlement_status: 'completed',
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', h.id),
+          );
+          toDeduct -= hAmt;
+        } else {
+          const rest = Math.round((hAmt - toDeduct) * 100) / 100;
+          settledHoldsMeta.push({
+            id: String(h.id),
+            deducted_amount: toDeduct.toFixed(2),
+            was_full: false,
+            original_description: h.description ?? null,
+          });
+          ops.push(
+            (supabase.from('transactions') as any)
+              .update({
+                amount: rest.toFixed(2),
+                description: `${(h.description || '').replace(/\s*\(остаток.*\)$/, '')} (остаток ${rest} ₽)`,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', h.id),
+          );
+          toDeduct = 0;
+        }
+      }
+    }
+
+    const settlementMetaJson = buildPayrollSettlementMeta({
+      batch_id: baseBatchKey,
+      user_id: body.user_id,
+      settled_accrual_ids: idsToSettle,
+      split_accrual: splitAccrualMeta,
+      related_payout_keys: relatedPayoutKeys,
+      settled_holds: settledHoldsMeta,
+    });
+
     // 1. Создаём транзакции списания с кошельков на СЕГОДНЯШНЮЮ ДАТУ
     if (actualPayout > 0 && splits.length > 0) {
       splits.forEach((s, idx) => {
@@ -566,7 +649,7 @@ export async function POST(request: Request) {
           splits.length > 1
             ? `Выплата зарплаты (${wLabel}): ${employeeName}${breakdownText}`
             : payoutDescription;
-        const idempKey = idx === 0 ? baseBatchKey : crypto.randomUUID();
+        const idempKey = splitPayoutKeys[idx]!;
 
         ops.push(
           (supabase.from('transactions') as any).insert({
@@ -576,6 +659,7 @@ export async function POST(request: Request) {
             amount: s.amount.toFixed(2),
             from_wallet_id: s.wallet_id,
             description: desc,
+            photo_url: settlementMetaJson,
             transaction_date: new Date().toISOString(),
             lifecycle_status: 'approved',
             settlement_status: 'completed',
@@ -612,8 +696,7 @@ export async function POST(request: Request) {
           .eq('id', splitTxn.id),
       );
 
-      const remainder = parseFloat(splitTxn.amount ?? '0') - splitNeeded;
-      if (remainder > 0.001) {
+      if (splitRemainder > 0.001 && remainderIdempotencyKey) {
         const restFields = { ...splitTxn };
         delete restFields.id;
         delete restFields.created_at;
@@ -630,9 +713,9 @@ export async function POST(request: Request) {
             ...restFields,
             organization_id: restFields.organization_id || orgId,
             created_by: splitTxn.created_by || adminId,
-            amount: remainder.toFixed(2),
+            amount: splitRemainder.toFixed(2),
             settlement_status: 'pending',
-            idempotency_key: crypto.randomUUID(),
+            idempotency_key: remainderIdempotencyKey,
           }),
         );
       }
@@ -643,7 +726,7 @@ export async function POST(request: Request) {
     // Взаимозачёт: деньги ЗП фактически остаются у сотрудника из наличной выручки рейса.
     // Записываем расход из кассы (CASH_WALLET_ID), чтобы уменьшить кассу и отразить ЗП в расходах дня,
     // но НЕ создаём запись в cash_collections (т.к. физической сдачи денег в сейф не происходит).
-    if (nettedAmount > 0) {
+    if (nettedAmount > 0 && nettingKey) {
       ops.push(
         (supabase.from('transactions') as any).insert({
           organization_id: orgId,
@@ -652,12 +735,13 @@ export async function POST(request: Request) {
           amount: nettedAmount.toFixed(2),
           from_wallet_id: CASH_WALLET_ID,
           description: `Выплата зарплаты (взаимозачёт из наличных): ${employeeName}${breakdownText}`,
+          photo_url: settlementMetaJson,
           transaction_date: new Date().toISOString(),
           lifecycle_status: 'approved',
           settlement_status: 'completed',
           related_user_id: body.user_id,
           created_by: adminId,
-          idempotency_key: crypto.randomUUID(),
+          idempotency_key: nettingKey,
         }),
       );
     }
@@ -676,42 +760,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // Корректируем активные переносы подотчёта (holds): списываем сумму взаимозачёта (и сданного остатка, если был)
-    if ((nettedAmount > 0 || body.collect_surplus) && ((activeHolds as any[]) ?? []).length > 0) {
-      const holdList = (activeHolds as any[]) ?? [];
-      let toDeduct =
-        nettedAmount + (body.collect_surplus ? Math.max(0, uncollectedCash - nettedAmount) : 0);
-
-      for (const h of holdList) {
-        if (toDeduct <= 0) break;
-        const hAmt = parseFloat(h.amount ?? '0');
-        if (toDeduct >= hAmt - 0.001) {
-          ops.push(
-            (supabase.from('transactions') as any)
-              .update({
-                settlement_status: 'completed',
-                updated_at: new Date().toISOString(),
-              })
-              .eq('id', h.id),
-          );
-          toDeduct -= hAmt;
-        } else {
-          const rest = Math.round((hAmt - toDeduct) * 100) / 100;
-          ops.push(
-            (supabase.from('transactions') as any)
-              .update({
-                amount: rest.toFixed(2),
-                description: `${(h.description || '').replace(/\s*\(остаток.*\)$/, '')} (остаток ${rest} ₽)`,
-                updated_at: new Date().toISOString(),
-              })
-              .eq('id', h.id),
-          );
-          toDeduct = 0;
-        }
-      }
-    }
-
-    if (actualOffset > 0) {
+    if (actualOffset > 0 && offsetKey) {
       // Запись о зачёте аванса (income = уменьшает остаток долга сотрудника, но НЕ пополняет кошелёк, т.к. деньги уже были выданы ранее)
       ops.push(
         (supabase.from('transactions') as any).insert({
@@ -720,13 +769,14 @@ export async function POST(request: Request) {
           category_id: ADVANCE_CATEGORY_ID,
           amount: actualOffset.toFixed(2),
           description: `Зачёт аванса в счёт ЗП: ${employeeName} — ${dateLabel}`,
+          photo_url: settlementMetaJson,
           transaction_date: new Date().toISOString(),
           lifecycle_status: 'approved',
           settlement_status: 'completed',
           to_wallet_id: null,
           related_user_id: body.user_id,
           created_by: adminId,
-          idempotency_key: crypto.randomUUID(),
+          idempotency_key: offsetKey,
         }),
       );
     }
