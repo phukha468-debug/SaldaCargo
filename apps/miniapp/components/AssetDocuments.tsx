@@ -3,11 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  compressImageForUpload,
-  MAX_SERVERLESS_UPLOAD_BYTES,
-  parseUploadError,
-} from '@/lib/compressImage';
+import { uploadDocumentWithFallback } from '@/lib/compressImage';
 
 interface AssetDocItem {
   id: string;
@@ -53,11 +49,12 @@ export function AssetDocuments({ assetId }: { assetId: string }) {
   const error = actionError ?? (loadError instanceof Error ? loadError.message : null);
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+    const input = e.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
 
     if (file.size > 25 * 1024 * 1024) {
+      input.value = '';
       setActionError('Файл слишком большой (максимум 25 МБ)');
       return;
     }
@@ -65,25 +62,13 @@ export function AssetDocuments({ assetId }: { assetId: string }) {
     setUploading(true);
     setActionError(null);
     try {
-      const preparedFile = await compressImageForUpload(file);
-
-      if (preparedFile.size > MAX_SERVERLESS_UPLOAD_BYTES) {
-        throw new Error('Файл больше 4 МБ — уменьшите размер перед загрузкой');
-      }
-
-      const formData = new FormData();
-      formData.append('file', preparedFile);
-      formData.append('assetId', assetId);
-      formData.append('isPassPackage', 'true');
-
-      const res = await fetch('/api/admin/asset-documents/upload', {
-        method: 'POST',
-        body: formData,
+      await uploadDocumentWithFallback({
+        url: '/api/admin/asset-documents/upload',
+        file,
+        entityField: 'assetId',
+        entityId: assetId,
+        isPassPackage: true,
       });
-
-      if (!res.ok) {
-        throw new Error(await parseUploadError(res));
-      }
 
       await Promise.all([
         qc.invalidateQueries({ queryKey }),
@@ -92,6 +77,7 @@ export function AssetDocuments({ assetId }: { assetId: string }) {
     } catch (err: unknown) {
       setActionError(err instanceof Error ? err.message : 'Ошибка загрузки');
     } finally {
+      input.value = '';
       setUploading(false);
     }
   };

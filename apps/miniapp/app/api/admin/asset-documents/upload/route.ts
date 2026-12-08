@@ -1,8 +1,17 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { ApiError } from '@saldacargo/shared';
 import { uploadEntityDocument } from '@saldacargo/domain-service';
 import { createMiniappApiHandler } from '@/lib/api';
 import { createAdminClient } from '@/lib/supabase/admin';
+
+const jsonUploadSchema = z.object({
+  assetId: z.string().trim().min(1),
+  isPassPackage: z.boolean().optional(),
+  fileName: z.string().trim().min(1).max(255),
+  mimeType: z.string().trim().max(150).optional(),
+  fileBase64: z.string().min(1).max(6_000_000),
+});
 
 export const POST = createMiniappApiHandler(
   {
@@ -11,25 +20,53 @@ export const POST = createMiniappApiHandler(
     rateLimit: { keyPrefix: 'miniapp-asset-doc-upload', limit: 30, windowMs: 60_000 },
   },
   async ({ auth, request }) => {
-    const formData = await request.formData();
-    const file = formData.get('file');
-    const assetId = String(formData.get('assetId') ?? '').trim();
-    const isPassPackageRaw = formData.get('isPassPackage');
-    const isPassPackage = isPassPackageRaw === null ? true : String(isPassPackageRaw) !== 'false';
+    const contentType = (request.headers.get('content-type') ?? '').toLowerCase();
+    let assetId: string;
+    let isPassPackage: boolean;
+    let fileName: string;
+    let mimeType: string;
+    let buffer: Buffer;
 
-    if (!(file instanceof File) || !assetId) {
-      throw new ApiError(400, 'Необходимо передать файл и assetId');
+    if (contentType.includes('application/json')) {
+      const rawBody: unknown = await request.json().catch(() => null);
+      const parsed = jsonUploadSchema.safeParse(rawBody);
+      if (!parsed.success) {
+        throw new ApiError(400, 'Некорректные данные файла для загрузки');
+      }
+
+      assetId = parsed.data.assetId;
+      isPassPackage = parsed.data.isPassPackage ?? true;
+      fileName = parsed.data.fileName;
+      mimeType = parsed.data.mimeType ?? 'application/octet-stream';
+      buffer = Buffer.from(parsed.data.fileBase64, 'base64');
+
+      if (buffer.length === 0) {
+        throw new ApiError(400, 'Файл пустой');
+      }
+    } else {
+      const formData = await request.formData();
+      const file = formData.get('file');
+      assetId = String(formData.get('assetId') ?? '').trim();
+      const isPassPackageRaw = formData.get('isPassPackage');
+      isPassPackage = isPassPackageRaw === null ? true : String(isPassPackageRaw) !== 'false';
+
+      if (!(file instanceof File) || !assetId) {
+        throw new ApiError(400, 'Необходимо передать файл и assetId');
+      }
+
+      fileName = file.name;
+      mimeType = file.type;
+      buffer = Buffer.from(await file.arrayBuffer());
     }
 
-    const buffer = Buffer.from(await file.arrayBuffer());
     const supabase = createAdminClient();
     const doc = await uploadEntityDocument(supabase, {
       organizationId: auth.organizationId,
       entityKind: 'asset',
       entityId: assetId,
       uploadedBy: auth.userId,
-      fileName: file.name,
-      mimeType: file.type,
+      fileName,
+      mimeType,
       buffer,
       isPassPackage,
     });

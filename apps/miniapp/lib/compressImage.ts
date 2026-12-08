@@ -7,6 +7,14 @@ const IMAGE_MIME_SET = new Set(['image/jpeg', 'image/jpg', 'image/pjpeg', 'image
  */
 export const MAX_SERVERLESS_UPLOAD_BYTES = 4 * 1024 * 1024;
 
+/**
+ * Лимит сырого файла для JSON+base64 fallback (base64 добавляет ~33% → до ~4 МБ).
+ */
+export const MAX_JSON_FALLBACK_BYTES = 3 * 1024 * 1024;
+
+export const NETWORK_UPLOAD_ERROR_MESSAGE =
+  'Нет связи с сервером при загрузке файла. Проверьте интернет/VPN и попробуйте ещё раз.';
+
 interface CompressOptions {
   maxDimension?: number;
   quality?: number;
@@ -152,4 +160,145 @@ export async function parseUploadError(res: Response): Promise<string> {
   }
 
   return `Ошибка загрузки (HTTP ${res.status})`;
+}
+
+/**
+ * Читает файл целиком в память (Uint8Array), чтобы отвязать его от временного
+ * Android WebView `content://` URI до отправки через fetch/FormData.
+ */
+export async function readFileBytes(file: Blob): Promise<Uint8Array<ArrayBuffer>> {
+  if (typeof file.arrayBuffer === 'function') {
+    try {
+      const ab = await file.arrayBuffer();
+      return new Uint8Array(ab.slice(0));
+    } catch {
+      // Fallback на FileReader для нестандартных Android WebView
+    }
+  }
+
+  return new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) {
+        resolve(new Uint8Array(reader.result.slice(0)));
+      } else {
+        reject(new Error('Не удалось прочитать файл'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Не удалось прочитать файл'));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+export interface UploadMiniappDocumentParams {
+  url: string;
+  file: File;
+  entityField: 'driverId' | 'assetId';
+  entityId: string;
+  isPassPackage?: boolean;
+}
+
+/**
+ * Надёжная загрузка документа в MiniApp (Android WebView / MAX / Telegram):
+ * 1) Сразу читает байты файла в память (защита от ERR_UPLOAD_FILE_CHANGED / content://).
+ * 2) Сжимает крупные JPG/PNG фото.
+ * 3) Отправляет Blob из памяти через FormData.
+ * 4) При сетевом TypeError (например, `Failed to fetch` из-за бага FormData в WebView)
+ *    автоматически повторяет отправку через application/json (base64).
+ */
+export async function uploadDocumentWithFallback({
+  url,
+  file,
+  entityField,
+  entityId,
+  isPassPackage = true,
+}: UploadMiniappDocumentParams): Promise<void> {
+  const rawName = file.name?.trim() || 'document';
+  const rawMime = file.type || 'application/octet-stream';
+
+  const initialBytes = await readFileBytes(file);
+  const detachedFile = new File([initialBytes], rawName, {
+    type: rawMime,
+    lastModified: file.lastModified || Date.now(),
+  });
+
+  const preparedFile = await compressImageForUpload(detachedFile);
+
+  if (preparedFile.size > MAX_SERVERLESS_UPLOAD_BYTES) {
+    throw new Error('Файл больше 4 МБ — уменьшите размер перед загрузкой');
+  }
+
+  const finalBytes =
+    preparedFile === detachedFile ? initialBytes : await readFileBytes(preparedFile);
+  const finalName = preparedFile.name?.trim() || rawName;
+  const finalMime = preparedFile.type || rawMime;
+
+  const formData = new FormData();
+  formData.append('file', new Blob([finalBytes], { type: finalMime }), finalName);
+  formData.append(entityField, entityId);
+  formData.append('isPassPackage', String(isPassPackage));
+
+  let res: Response | null = null;
+  let multipartNetworkError: unknown = null;
+
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      body: formData,
+      credentials: 'same-origin',
+    });
+  } catch (err: unknown) {
+    multipartNetworkError = err;
+  }
+
+  if (res) {
+    if (!res.ok) {
+      throw new Error(await parseUploadError(res));
+    }
+    return;
+  }
+
+  // Fallback через application/json (base64), если WebView сломал multipart/form-data
+  if (finalBytes.byteLength <= MAX_JSON_FALLBACK_BYTES) {
+    try {
+      const jsonRes = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          [entityField]: entityId,
+          isPassPackage,
+          fileName: finalName,
+          mimeType: finalMime,
+          fileBase64: bytesToBase64(finalBytes),
+        }),
+      });
+
+      if (!jsonRes.ok) {
+        throw new Error(await parseUploadError(jsonRes));
+      }
+      return;
+    } catch (fallbackErr: unknown) {
+      if (fallbackErr instanceof Error && !(fallbackErr instanceof TypeError)) {
+        throw fallbackErr;
+      }
+    }
+  }
+
+  if (multipartNetworkError instanceof TypeError) {
+    throw new Error(NETWORK_UPLOAD_ERROR_MESSAGE);
+  }
+  throw multipartNetworkError instanceof Error
+    ? multipartNetworkError
+    : new Error(NETWORK_UPLOAD_ERROR_MESSAGE);
 }
