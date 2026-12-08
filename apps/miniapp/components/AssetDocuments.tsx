@@ -3,6 +3,11 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  compressImageForUpload,
+  MAX_SERVERLESS_UPLOAD_BYTES,
+  parseUploadError,
+} from '@/lib/compressImage';
 
 interface AssetDocItem {
   id: string;
@@ -52,16 +57,22 @@ export function AssetDocuments({ assetId }: { assetId: string }) {
     e.target.value = '';
     if (!file) return;
 
-    if (file.size > 10 * 1024 * 1024) {
-      setActionError('Файл больше 10 МБ');
+    if (file.size > 25 * 1024 * 1024) {
+      setActionError('Файл слишком большой (максимум 25 МБ)');
       return;
     }
 
     setUploading(true);
     setActionError(null);
     try {
+      const preparedFile = await compressImageForUpload(file);
+
+      if (preparedFile.size > MAX_SERVERLESS_UPLOAD_BYTES) {
+        throw new Error('Файл больше 4 МБ — уменьшите размер перед загрузкой');
+      }
+
       const formData = new FormData();
-      formData.append('file', file);
+      formData.append('file', preparedFile);
       formData.append('assetId', assetId);
       formData.append('isPassPackage', 'true');
 
@@ -71,8 +82,7 @@ export function AssetDocuments({ assetId }: { assetId: string }) {
       });
 
       if (!res.ok) {
-        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errBody.error || 'Ошибка загрузки');
+        throw new Error(await parseUploadError(res));
       }
 
       await Promise.all([

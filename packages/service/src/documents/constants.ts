@@ -8,10 +8,10 @@ export const ALLOWED_DOCUMENT_EXTENSIONS = ['jpg', 'jpeg', 'png', 'pdf', 'docx']
 export type AllowedDocumentExtension = (typeof ALLOWED_DOCUMENT_EXTENSIONS)[number];
 
 const EXTENSION_TO_MIME: Record<AllowedDocumentExtension, readonly string[]> = {
-  jpg: ['image/jpeg'],
-  jpeg: ['image/jpeg'],
-  png: ['image/png'],
-  pdf: ['application/pdf'],
+  jpg: ['image/jpeg', 'image/jpg', 'image/pjpeg', 'application/octet-stream'],
+  jpeg: ['image/jpeg', 'image/jpg', 'image/pjpeg', 'application/octet-stream'],
+  png: ['image/png', 'application/octet-stream'],
+  pdf: ['application/pdf', 'application/octet-stream'],
   docx: [
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     'application/octet-stream', // некоторые браузеры/ОС отправляют .docx с generic MIME

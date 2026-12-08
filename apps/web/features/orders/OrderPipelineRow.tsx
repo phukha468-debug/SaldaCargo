@@ -51,7 +51,11 @@ export function OrderPipelineRow({
     docs.waybill_type === 'etrn'
       ? Boolean(docs.etrn_signed_edo)
       : Boolean(docs.tn_driver_delivered);
-  const isInvoiceDone = Boolean(docs.invoice_issued || docs.invoice_number);
+  const waybillLabel = docs.waybill_type === 'etrn' ? 'ЭТрН' : 'ТН';
+  const waybillNum = docs.waybill_number?.trim() || '';
+  const epeNum = docs.epe_number?.trim() || '';
+  const invoiceNum = docs.invoice_number?.trim() || '';
+  const isInvoiceDone = Boolean(docs.invoice_issued || invoiceNum);
   const isAccepted = Boolean(docs.client_accepted_edo || docs.status === 'accepted');
   const isSaldaOvernight = Boolean(order.raw_parser_payload?.in_salda_transit);
   const isShaytanka = Boolean(order.raw_parser_payload?.visited_shaytanka);
@@ -107,44 +111,54 @@ export function OrderPipelineRow({
                 e.stopPropagation();
                 onOpenWaybill(order);
               }}
-              title="ТН / ЭТрН — нажмите, чтобы отметить сдачу водителем или номер"
-              className={`text-[11px] font-bold px-2 py-0.5 rounded-md border transition cursor-pointer ${
+              title={
+                waybillNum
+                  ? `${waybillLabel} № ${waybillNum} — нажмите для изменения`
+                  : 'ТН / ЭТрН — нажмите, чтобы отметить сдачу водителем или номер'
+              }
+              className={`text-[11px] font-bold px-2 py-0.5 rounded-md border transition cursor-pointer whitespace-nowrap ${
                 isWaybillDone
                   ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
                   : 'bg-orange-50 border-orange-300 text-orange-800 hover:bg-orange-100'
               }`}
             >
               {isWaybillDone
-                ? `✓ ${docs.waybill_type === 'etrn' ? 'ЭТрН' : 'ТН'}`
-                : `○ ${docs.waybill_type === 'etrn' ? 'ЭТрН' : 'ТН'}`}
+                ? `✓ ${waybillLabel}${waybillNum ? ` ${waybillNum}` : ''}`
+                : `○ ${waybillLabel}${waybillNum ? ` ${waybillNum}` : ''}`}
             </button>
             <button
               onClick={(e) => {
                 e.stopPropagation();
                 onOpenEpe(order);
               }}
-              title="ЭПЭ (поручение экспедитору) в ЭДО"
-              className={`text-[11px] font-bold px-2 py-0.5 rounded-md border transition cursor-pointer ${
+              title={
+                epeNum
+                  ? `ЭПЭ № ${epeNum} — нажмите для изменения`
+                  : 'ЭПЭ (поручение экспедитору) в ЭДО'
+              }
+              className={`text-[11px] font-bold px-2 py-0.5 rounded-md border transition cursor-pointer whitespace-nowrap ${
                 docs.epe_received_edo
                   ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
                   : 'bg-orange-50 border-orange-300 text-orange-800 hover:bg-orange-100'
               }`}
             >
-              {docs.epe_received_edo ? '✓ ЭПЭ' : '○ ЭПЭ'}
+              {docs.epe_received_edo
+                ? `✓ ЭПЭ${epeNum ? ` ${epeNum}` : ''}`
+                : `○ ЭПЭ${epeNum ? ` ${epeNum}` : ''}`}
             </button>
             <button
               onClick={(e) => {
                 e.stopPropagation();
                 onOpenInvoice(order);
               }}
-              title="Счёт на оплату"
-              className={`text-[11px] font-bold px-2 py-0.5 rounded-md border transition cursor-pointer ${
+              title={invoiceNum ? `Счёт № ${invoiceNum}` : 'Счёт на оплату'}
+              className={`text-[11px] font-bold px-2 py-0.5 rounded-md border transition cursor-pointer whitespace-nowrap ${
                 isInvoiceDone
                   ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
                   : 'bg-orange-50 border-orange-300 text-orange-800 hover:bg-orange-100'
               }`}
             >
-              {isInvoiceDone ? `✓ Сч ${docs.invoice_number || ''}` : '○ Счёт'}
+              {isInvoiceDone ? `✓ Сч${invoiceNum ? ` ${invoiceNum}` : ''}` : '○ Счёт'}
             </button>
             <button
               onClick={(e) => {
