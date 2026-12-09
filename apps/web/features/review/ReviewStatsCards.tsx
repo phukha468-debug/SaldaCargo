@@ -1,8 +1,11 @@
 'use client';
 
+import { useState } from 'react';
 import { Money, cn } from '@saldacargo/ui';
+import type { FuelBalanceSummary } from '@saldacargo/domain-service';
 import type { ReviewServiceOrder, TripForReview } from './types';
 import type { FleetAggregationResult, GarageSummary } from './fleetAggregation';
+import { FuelUnifiedModal } from './FuelUnifiedModal';
 
 export function ReviewStatsCards({
   reviewSection,
@@ -18,6 +21,8 @@ export function ReviewStatsCards({
   listServiceOrders,
   fleetStats,
   businessOverheadTotal = 0,
+  fuelBalance = null,
+  onFuelAssigned,
   expandedIds,
   setExpandedIds,
   expandedGroups,
@@ -36,6 +41,8 @@ export function ReviewStatsCards({
   listServiceOrders: ReviewServiceOrder[];
   fleetStats: FleetAggregationResult;
   businessOverheadTotal?: number;
+  fuelBalance?: FuelBalanceSummary | null;
+  onFuelAssigned?: () => void;
   expandedIds: Set<string>;
   setExpandedIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   expandedGroups: Set<string>;
@@ -59,10 +66,15 @@ export function ReviewStatsCards({
     totalFleetLoadingPayroll,
   } = fleetStats;
 
-  const wheelsProfit = totalFleetNetProfit;
+  const [showFuelModal, setShowFuelModal] = useState(false);
+
+  const unmatchedBankFuelRub =
+    mode === 'history' ? Math.max(0, fuelBalance?.unmatchedBankFuelRub ?? 0) : 0;
+  const effectiveFleetFuel = Math.round((totalFleetFuel + unmatchedBankFuelRub) * 100) / 100;
+  const wheelsProfit = Math.round((totalFleetNetProfit - unmatchedBankFuelRub) * 100) / 100;
   const effectiveOverhead = mode === 'history' ? Math.max(0, businessOverheadTotal) : 0;
   const businessNetProfit = wheelsProfit - effectiveOverhead;
-  const businessActualProfit = totalFleetActualProfit - effectiveOverhead;
+  const businessActualProfit = totalFleetActualProfit - unmatchedBankFuelRub - effectiveOverhead;
 
   return (
     <div className="bg-gradient-to-b from-sky-50/70 via-white to-white border-2 border-sky-200 rounded-xl shadow-xs overflow-hidden">
@@ -362,14 +374,34 @@ export function ReviewStatsCards({
 
               <span className="text-slate-300 font-bold text-xs">−</span>
 
-              <div className="text-center">
-                <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block leading-tight">
-                  Топливо
+              <button
+                type="button"
+                onClick={() => fuelBalance && setShowFuelModal(true)}
+                disabled={!fuelBalance}
+                className={cn(
+                  'text-center rounded-lg px-1.5 py-0.5 transition',
+                  fuelBalance
+                    ? 'hover:bg-sky-50 border border-transparent hover:border-sky-200 cursor-pointer'
+                    : 'cursor-default',
+                )}
+                title={
+                  fuelBalance
+                    ? `Единая статья Топливо (нажмите для расшифровки 3 потоков):\n• Рейсы (водители): ${Math.round(totalFleetFuel).toLocaleString('ru-RU')} ₽\n• Непривязано Т-Авто (Р/С): ${Math.round(unmatchedBankFuelRub).toLocaleString('ru-RU')} ₽\n• Закупка Кубика (касса): ${Math.round(fuelBalance.purchasedCubeRub).toLocaleString('ru-RU')} ₽`
+                    : 'Расходы на топливо по рейсам'
+                }
+              >
+                <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider flex items-center justify-center gap-0.5 leading-tight">
+                  <span>Топливо</span>
+                  {mode === 'history' && (fuelBalance?.unmatchedBankFuelItems?.length ?? 0) > 0 && (
+                    <span className="px-1 rounded bg-amber-100 text-amber-800 font-black">
+                      +{fuelBalance!.unmatchedBankFuelItems.length}
+                    </span>
+                  )}
                 </span>
                 <span className="text-xs sm:text-sm font-black text-sky-600 tabular-nums">
-                  <Money amount={totalFleetFuel.toFixed(2)} />
+                  <Money amount={effectiveFleetFuel.toFixed(2)} />
                 </span>
-              </div>
+              </button>
 
               {mode === 'history' && (
                 <>
@@ -395,7 +427,7 @@ export function ReviewStatsCards({
                     ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
                     : 'bg-rose-50 border-rose-300 text-rose-700',
                 )}
-                title={`Прибыль с колёс:\nВыручка: ${Math.round(totalFleetRevenue).toLocaleString('ru-RU')} ₽\n− Зарплаты: ${Math.round(totalFleetPayroll).toLocaleString('ru-RU')} ₽\n− Топливо: ${Math.round(totalFleetFuel).toLocaleString('ru-RU')} ₽${mode === 'history' ? `\n− Ремонты ТО: ${Math.round(totalFleetMaintenance).toLocaleString('ru-RU')} ₽` : ''}\n───────────────────────\nПрибыль с колёс: ${Math.round(wheelsProfit).toLocaleString('ru-RU')} ₽`}
+                title={`Прибыль с колёс:\nВыручка: ${Math.round(totalFleetRevenue).toLocaleString('ru-RU')} ₽\n− Зарплаты: ${Math.round(totalFleetPayroll).toLocaleString('ru-RU')} ₽\n− Топливо: ${Math.round(effectiveFleetFuel).toLocaleString('ru-RU')} ₽${mode === 'history' ? `\n− Ремонты ТО: ${Math.round(totalFleetMaintenance).toLocaleString('ru-RU')} ₽` : ''}\n───────────────────────\nПрибыль с колёс: ${Math.round(wheelsProfit).toLocaleString('ru-RU')} ₽`}
               >
                 <span
                   className={cn(
@@ -492,6 +524,16 @@ export function ReviewStatsCards({
             </div>
           </div>
         </>
+      )}
+
+      {showFuelModal && fuelBalance && (
+        <FuelUnifiedModal
+          fuelBalance={fuelBalance}
+          fleetFuelRub={totalFleetFuel}
+          trips={listTrips}
+          onAssigned={onFuelAssigned}
+          onClose={() => setShowFuelModal(false)}
+        />
       )}
     </div>
   );

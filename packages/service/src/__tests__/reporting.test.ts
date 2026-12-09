@@ -6,6 +6,7 @@ import {
   classifyBusinessExpenseGroup,
   extractFuelLiters,
   isCompanyCashExpense,
+  reconcileBankFuelWithTrips,
   type ReportTransactionRow,
 } from '../finance';
 
@@ -287,5 +288,60 @@ describe('Fuel Pools (Cube 60₽/L & Fuel Card) and Clean Business Reporting', (
     const report = aggregateCompanyCashExpenses([sbpFee, commCatTx]);
     expect(report.byGroup.bank_commission).toBe(59);
     expect(report.byGroup.other).toBe(0);
+  });
+
+  it('reconciles T-Auto bank fuel charges against trip fuel expenses without double counting', () => {
+    const res = reconcileBankFuelWithTrips(
+      [
+        // Совпадает с чеком водителя (2 664 ₽ в рейсе №1141) -> 0 дубля
+        {
+          id: 'bank-1',
+          dateIso: '2026-12-07T17:00:56Z',
+          amount: 2664.4,
+          description: 'Оплата аванса за топливо, в т.ч. НДС 22%',
+          tripId: null,
+          walletLabel: 'Р/С',
+        },
+        // Уже явно привязано к рейсу -> 0 дубля
+        {
+          id: 'bank-2',
+          dateIso: '2026-12-07T10:24:56Z',
+          amount: 2000,
+          description: 'Заправка газель 914',
+          tripId: 'trip-1142',
+          walletLabel: 'Р/С',
+        },
+        // Водитель НЕ внёс заправку в рейс -> попадает в unmatchedBankFuelRub
+        {
+          id: 'bank-3',
+          dateIso: '2026-12-08T17:00:56Z',
+          amount: 1183.63,
+          description: 'Оплата аванса за топливо, в т.ч. НДС 22%',
+          tripId: null,
+          walletLabel: 'Р/С',
+        },
+      ],
+      [
+        {
+          id: 'exp-1141',
+          tripId: 'trip-1141',
+          dateIso: '2026-12-07T12:00:00Z',
+          amount: 2664,
+          paymentMethod: 'fuel_card',
+        },
+        // Расход из Кубика не должен матчиться с Т-Авто списанием
+        {
+          id: 'exp-cube',
+          tripId: 'trip-1144',
+          dateIso: '2026-12-08T12:00:00Z',
+          amount: 1183.63,
+          paymentMethod: 'cube',
+        },
+      ],
+    );
+
+    expect(res.matchedBankFuelRub).toBe(4664.4);
+    expect(res.unmatchedBankFuelRub).toBe(1183.63);
+    expect(res.unmatchedBankFuelItems.map((i) => i.id)).toEqual(['bank-3']);
   });
 });

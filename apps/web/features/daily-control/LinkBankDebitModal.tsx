@@ -71,16 +71,31 @@ export function LinkBankDebitModal({
     () => candidates.find((c) => Math.abs(c.amount - debitOp.remainingAmount) < 1) ?? null,
     [candidates, debitOp.remainingAmount],
   );
-  const [splitRows, setSplitRows] = useState<SplitRow[]>([
-    {
-      id: `sp-${Date.now()}`,
-      categoryId: '',
-      description: '',
-      amount: String(debitOp.remainingAmount),
-      obligationId: '',
-      targetPool: 'none',
-    },
-  ]);
+  const [splitRows, setSplitRows] = useState<SplitRow[]>(() => {
+    const text = `${debitOp.receiverName || ''} ${debitOp.description || ''}`.toLowerCase();
+    const isCube = /кубик|ваграм/i.test(text);
+    const isFuelCard =
+      !isCube &&
+      /аванс.*топлив|нефтепродукт|т-авто|опти-?24|топливн.*карт|азс|лукойл|газпромнефт/i.test(text);
+    const fuelCatId =
+      isCube || isFuelCard
+        ? (categories.find(
+            (c) =>
+              (c.code || '').toUpperCase().startsWith('FUEL') ||
+              (c.name || '').toLowerCase().includes('гсм'),
+          )?.id ?? '')
+        : '';
+    return [
+      {
+        id: `sp-${Date.now()}`,
+        categoryId: fuelCatId,
+        description: '',
+        amount: String(debitOp.remainingAmount),
+        obligationId: '',
+        targetPool: isCube ? 'fuel_cube' : isFuelCard ? 'fuel_card' : 'none',
+      },
+    ];
+  });
 
   const expenseCategories = useMemo(
     () => getFilteredCategories(categories, 'expense'),

@@ -663,6 +663,13 @@ export default function ReviewPage() {
         listServiceOrders={listServiceOrders}
         fleetStats={fleetStats}
         businessOverheadTotal={businessReport?.expenses?.totalReviewBusinessOverhead ?? 0}
+        fuelBalance={businessReport?.fuelBalance ?? null}
+        onFuelAssigned={() => {
+          void queryClient.invalidateQueries({ queryKey: ['business-overhead-report'] });
+          void queryClient.invalidateQueries({ queryKey: ['trips-review'] });
+          void queryClient.invalidateQueries({ queryKey: ['trips-week'] });
+          void queryClient.invalidateQueries({ queryKey: ['trips-month'] });
+        }}
         expandedIds={expandedIds}
         setExpandedIds={setExpandedIds}
         expandedGroups={expandedGroups}

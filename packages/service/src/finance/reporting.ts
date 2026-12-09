@@ -111,6 +111,14 @@ export interface ExpenseGroupSummary {
   items: ExpenseReportItem[];
 }
 
+export interface UnmatchedBankFuelItem {
+  id: string;
+  date: string;
+  amount: number;
+  description: string;
+  walletLabel: string;
+}
+
 export interface FuelBalanceSummary {
   cubePricePerLiter: number;
   purchasedCubeRub: number;
@@ -123,6 +131,106 @@ export interface FuelBalanceSummary {
   consumedCardRub: number;
   consumedCashRub: number;
   totalConsumedByFleetRub: number;
+  /** Списания Т-Авто / ГСМ с Р/С, совпавшие с отчётами водителей (без дублей) */
+  matchedBankFuelRub: number;
+  /** Списания Т-Авто / ГСМ с Р/С, не привязанные к рейсам и не совпавшие с чеками водителей */
+  unmatchedBankFuelRub: number;
+  unmatchedBankFuelItems: UnmatchedBankFuelItem[];
+  /** Единая экономическая статья «Топливо» (Вариант 1): выкатано в рейсах + непривязанные списания Т-Авто с Р/С */
+  effectiveFuelRub: number;
+}
+
+export interface TripFuelExpenseForReconcile {
+  id: string;
+  tripId: string;
+  dateIso: string;
+  amount: number;
+  paymentMethod: string;
+}
+
+export interface BankFuelTxForReconcile {
+  id: string;
+  dateIso: string;
+  amount: number;
+  description: string;
+  tripId: string | null;
+  walletLabel: string;
+}
+
+/**
+ * Сверяет прямые банковские списания за топливо (карта Т-Авто / АЗС с Р/С) с расходами водителей в рейсах,
+ * чтобы:
+ * 1) Исключить двойной счёт, когда водитель указал заправку в рейсе И с Р/С прошло списание на ту же сумму (±3% / ±100 ₽ в окне ±36ч).
+ * 2) Выявить «потерянные» списания Т-Авто с Р/С, которые водитель забыл внести в рейс, и включить их в единую статью «Топливо».
+ */
+export function reconcileBankFuelWithTrips(
+  bankFuelTxs: BankFuelTxForReconcile[],
+  tripFuelExpenses: TripFuelExpenseForReconcile[],
+): {
+  matchedBankFuelRub: number;
+  unmatchedBankFuelRub: number;
+  unmatchedBankFuelItems: UnmatchedBankFuelItem[];
+} {
+  const usedTripExpIds = new Set<string>();
+  const windowMs = 36 * 3600 * 1000;
+
+  let matchedBankFuelRub = 0;
+  let unmatchedBankFuelRub = 0;
+  const unmatchedBankFuelItems: UnmatchedBankFuelItem[] = [];
+
+  for (const tx of bankFuelTxs) {
+    if (tx.amount <= 0) continue;
+
+    // Если транзакция уже явно привязана к рейсу — считаем её сверенной
+    if (tx.tripId) {
+      matchedBankFuelRub += tx.amount;
+      continue;
+    }
+
+    const txMs = Date.parse(tx.dateIso);
+    const tolerance = Math.max(100, tx.amount * 0.03);
+
+    let bestMatch: TripFuelExpenseForReconcile | null = null;
+    let bestDiff = Infinity;
+
+    for (const exp of tripFuelExpenses) {
+      if (usedTripExpIds.has(exp.id)) continue;
+      if (exp.paymentMethod === 'cube') continue;
+
+      const amtDiff = Math.abs(exp.amount - tx.amount);
+      if (amtDiff > tolerance) continue;
+
+      const expMs = Date.parse(exp.dateIso);
+      if (Number.isFinite(txMs) && Number.isFinite(expMs)) {
+        if (Math.abs(txMs - expMs) > windowMs) continue;
+      }
+
+      if (amtDiff < bestDiff) {
+        bestDiff = amtDiff;
+        bestMatch = exp;
+      }
+    }
+
+    if (bestMatch) {
+      usedTripExpIds.add(bestMatch.id);
+      matchedBankFuelRub += tx.amount;
+    } else {
+      unmatchedBankFuelRub += tx.amount;
+      unmatchedBankFuelItems.push({
+        id: tx.id,
+        date: tx.dateIso,
+        amount: Math.round(tx.amount * 100) / 100,
+        description: tx.description || 'Топливо (Т-Авто / Р/С)',
+        walletLabel: tx.walletLabel,
+      });
+    }
+  }
+
+  return {
+    matchedBankFuelRub: Math.round(matchedBankFuelRub * 100) / 100,
+    unmatchedBankFuelRub: Math.round(unmatchedBankFuelRub * 100) / 100,
+    unmatchedBankFuelItems: unmatchedBankFuelItems.sort((a, b) => b.date.localeCompare(a.date)),
+  };
 }
 
 export interface AggregatedCashExpenses {
@@ -461,8 +569,11 @@ export async function fetchPeriodBusinessReport(
   let consumedCubeLiters = 0;
   let consumedCardRub = 0;
   let consumedCashRub = 0;
+  const tripFuelExpensesForReconcile: TripFuelExpenseForReconcile[] = [];
 
   for (const trip of (tripsRes.data ?? []) as Array<Record<string, unknown>>) {
+    const tripId = String(trip.id ?? '');
+    const tripDateIso = String(trip.started_at ?? params.startIso);
     const orders = (trip.trip_orders as Array<Record<string, unknown>> | null) ?? [];
     for (const o of orders) {
       if (o.lifecycle_status === 'cancelled') continue;
@@ -485,6 +596,14 @@ export async function fetchPeriodBusinessReport(
         e.category_id === ids.fuelCat ||
         /гсм|топлив|дизел|бензин|заправ|кубик/i.test(desc);
       if (!isFuelExp) continue;
+
+      tripFuelExpensesForReconcile.push({
+        id: String(e.id ?? `${tripId}-${amt}-${pm}`),
+        tripId,
+        dateIso: tripDateIso,
+        amount: amt,
+        paymentMethod: pm || 'cash',
+      });
 
       if (pm === 'cube') {
         consumedCubeRub += amt;
@@ -548,6 +667,7 @@ export async function fetchPeriodBusinessReport(
   let purchasedCubeLiters = 0;
   let purchasedCardRub = 0;
   let spentCashInTripsRub = 0;
+  const bankFuelTxsForReconcile: BankFuelTxForReconcile[] = [];
 
   for (const tx of rawTxs) {
     if (!isCompanyCashExpense(tx, ids)) continue;
@@ -569,13 +689,33 @@ export async function fetchPeriodBusinessReport(
           { description: tx.description, amount: amt },
           cubePrice,
         );
-      } else if (/опти-?24|топливн.*карт|\bтк\b/i.test(tx.description ?? '')) {
+      } else if (
+        tx.from_wallet_id === ids.bankId ||
+        /опти-?24|топливн.*карт|т-авто|\bтк\b/i.test(tx.description ?? '')
+      ) {
         purchasedCardRub += amt;
+        bankFuelTxsForReconcile.push({
+          id: tx.id,
+          dateIso: tx.transaction_date ?? tx.created_at ?? params.startIso,
+          amount: amt,
+          description: tx.description ?? 'Топливо (Т-Авто / Р/С)',
+          tripId: tx.trip_id ?? null,
+          walletLabel: tx.from_wallet_id === ids.bankId ? 'Р/С' : 'Сейф',
+        });
       } else {
         spentCashInTripsRub += amt;
       }
     }
   }
+
+  const bankReconcile = reconcileBankFuelWithTrips(
+    bankFuelTxsForReconcile,
+    tripFuelExpensesForReconcile,
+  );
+  const totalConsumedByFleetRub =
+    Math.round((consumedCubeRub + consumedCardRub + consumedCashRub) * 100) / 100;
+  const effectiveFuelRub =
+    Math.round((totalConsumedByFleetRub + bankReconcile.unmatchedBankFuelRub) * 100) / 100;
 
   const totalRevenue = Math.round((tripsRevenue + garageClientRevenue + otherIncome) * 100) / 100;
   const netCashProfit = Math.round((totalRevenue - expenses.totalCashExpenses) * 100) / 100;
@@ -601,8 +741,11 @@ export async function fetchPeriodBusinessReport(
       consumedCubeLiters: Math.round(consumedCubeLiters * 10) / 10,
       consumedCardRub: Math.round(consumedCardRub * 100) / 100,
       consumedCashRub: Math.round(consumedCashRub * 100) / 100,
-      totalConsumedByFleetRub:
-        Math.round((consumedCubeRub + consumedCardRub + consumedCashRub) * 100) / 100,
+      totalConsumedByFleetRub,
+      matchedBankFuelRub: bankReconcile.matchedBankFuelRub,
+      unmatchedBankFuelRub: bankReconcile.unmatchedBankFuelRub,
+      unmatchedBankFuelItems: bankReconcile.unmatchedBankFuelItems,
+      effectiveFuelRub,
     },
     netCashProfit,
   };
