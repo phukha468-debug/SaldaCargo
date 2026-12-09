@@ -4,9 +4,10 @@ import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { DEFAULT_ORGANIZATION_ID, FINANCIAL_WALLETS, toIdempotencyUuid } from '@saldacargo/shared';
 import {
-  findUnlinkedExactPayrollMatch,
+  findUnlinkedExactExpenseMatch,
   invalidateWalletsCache,
   syncLinkedTransactionsToBankWallet,
+  type DuplicateExpenseCandidate,
 } from '@saldacargo/domain-service';
 import { invalidateDailyBalanceCache } from '../daily-balance/route';
 
@@ -38,6 +39,7 @@ const CreateAndLinkSchema = z.object({
   bank_operation_date: z.string().optional(),
   bank_operation_amount: z.number().positive(),
   bank_operation_desc: z.string().optional(),
+  force_create: z.boolean().optional().default(false),
   items: z
     .array(
       z.object({
@@ -141,6 +143,45 @@ export async function POST(req: Request) {
       const createdTxs: any[] = [];
       const createdLinks: any[] = [];
       const matchedExistingIds = new Set<string>();
+      const prematchedPayrollByIdx = new Map<number, DuplicateExpenseCandidate>();
+
+      // Антидубль (предпроверка до вставки, чтобы не создавать частичный сплит):
+      // если за ±48ч уже есть непривязанный расход на точно эту сумму:
+      // - для «Выплата зарплаты...» бесшовно привязываем к существующей выплате;
+      // - для прочих расходов (если не передан force_create) блокируем 409 Conflict.
+      for (let i = 0; i < body.items.length; i++) {
+        const item = body.items[i]!;
+        const hasTargetPool = item.target_pool === 'fuel_cube' || item.target_pool === 'fuel_card';
+        if (hasTargetPool) continue;
+
+        const matches = await findUnlinkedExactExpenseMatch(supabase, {
+          organizationId,
+          amount: item.amount,
+          txDateIso: txDate,
+          bankWalletId: BANK_ID,
+          cashWalletId: CASH_ID,
+          excludeTxIds: matchedExistingIds,
+        });
+
+        const payrollMatch = matches.find((m) => m.is_payroll);
+        if (payrollMatch) {
+          matchedExistingIds.add(payrollMatch.id);
+          prematchedPayrollByIdx.set(i, payrollMatch);
+          continue;
+        }
+
+        if (matches.length > 0 && !body.force_create) {
+          const first = matches[0]!;
+          return NextResponse.json(
+            {
+              error: `Уже есть непривязанный расход на ${item.amount.toLocaleString('ru-RU')} ₽ («${first.description}»). Привяжите списание к существующему расходу, чтобы избежать задвоения.`,
+              code: 'DUPLICATE_EXPENSE_FOUND',
+              duplicate_candidates: matches,
+            },
+            { status: 409 },
+          );
+        }
+      }
 
       for (let i = 0; i < body.items.length; i++) {
         const item = body.items[i]!;
@@ -152,26 +193,16 @@ export async function POST(req: Request) {
               ? FUEL_CARD_ID
               : null;
 
-        // Антидубль: если за ±48ч уже есть непривязанная выплата ЗП на точно эту сумму —
-        // привязываем списание к ней (и переводим её кошелёк на Р/С) вместо создания дубля.
         let tx: any = null;
-        if (!targetPoolWallet) {
-          const existingPayroll = await findUnlinkedExactPayrollMatch(supabase, {
+        const matchedPayroll = prematchedPayrollByIdx.get(i);
+        if (matchedPayroll) {
+          await syncLinkedTransactionsToBankWallet(supabase, {
             organizationId,
-            amount: item.amount,
-            txDateIso: txDate,
-            excludeTxIds: matchedExistingIds,
+            bankWalletId: BANK_ID,
+            cashWalletId: CASH_ID,
+            allocations: [{ transaction_id: matchedPayroll.id, allocated_amount: item.amount }],
           });
-          if (existingPayroll) {
-            matchedExistingIds.add(existingPayroll.id);
-            await syncLinkedTransactionsToBankWallet(supabase, {
-              organizationId,
-              bankWalletId: BANK_ID,
-              cashWalletId: CASH_ID,
-              allocations: [{ transaction_id: existingPayroll.id, allocated_amount: item.amount }],
-            });
-            tx = existingPayroll;
-          }
+          tx = matchedPayroll;
         }
 
         if (!tx) {

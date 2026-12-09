@@ -4,10 +4,11 @@ import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createMiniappApiHandler } from '@/lib/api';
 import {
-  findUnlinkedExactPayrollMatch,
+  findUnlinkedExactExpenseMatch,
   invalidateWalletsCache,
   resolveOrganizationFinanceIds,
   syncLinkedTransactionsToBankWallet,
+  type DuplicateExpenseCandidate,
 } from '@saldacargo/domain-service';
 import { toIdempotencyUuid } from '@saldacargo/shared';
 
@@ -36,6 +37,7 @@ const CreateAndLinkSchema = z.object({
   bank_operation_date: z.string().optional(),
   bank_operation_amount: z.number().positive(),
   bank_operation_desc: z.string().optional(),
+  force_create: z.boolean().optional().default(false),
   items: z
     .array(
       z.object({
@@ -127,6 +129,41 @@ export const POST = createMiniappApiHandler(
       const createdTxs: any[] = [];
       const createdLinks: any[] = [];
       const matchedExistingIds = new Set<string>();
+      const prematchedPayrollByIdx = new Map<number, DuplicateExpenseCandidate>();
+
+      for (let i = 0; i < body.items.length; i++) {
+        const item = body.items[i]!;
+        const hasTargetPool = item.target_pool === 'fuel_cube' || item.target_pool === 'fuel_card';
+        if (hasTargetPool) continue;
+
+        const matches = await findUnlinkedExactExpenseMatch(supabase, {
+          organizationId,
+          amount: item.amount,
+          txDateIso: txDate,
+          bankWalletId,
+          cashWalletId: financeIds.cashId,
+          excludeTxIds: matchedExistingIds,
+        });
+
+        const payrollMatch = matches.find((m) => m.is_payroll);
+        if (payrollMatch) {
+          matchedExistingIds.add(payrollMatch.id);
+          prematchedPayrollByIdx.set(i, payrollMatch);
+          continue;
+        }
+
+        if (matches.length > 0 && !body.force_create) {
+          const first = matches[0]!;
+          return NextResponse.json(
+            {
+              error: `Уже есть непривязанный расход на ${item.amount.toLocaleString('ru-RU')} ₽ («${first.description}»). Привяжите списание к существующему расходу, чтобы избежать задвоения.`,
+              code: 'DUPLICATE_EXPENSE_FOUND',
+              duplicate_candidates: matches,
+            },
+            { status: 409 },
+          );
+        }
+      }
 
       for (let i = 0; i < body.items.length; i++) {
         const item = body.items[i]!;
@@ -139,23 +176,15 @@ export const POST = createMiniappApiHandler(
               : null;
 
         let tx: any = null;
-        if (!targetPoolWallet) {
-          const existingPayroll = await findUnlinkedExactPayrollMatch(supabase, {
+        const matchedPayroll = prematchedPayrollByIdx.get(i);
+        if (matchedPayroll) {
+          await syncLinkedTransactionsToBankWallet(supabase, {
             organizationId,
-            amount: item.amount,
-            txDateIso: txDate,
-            excludeTxIds: matchedExistingIds,
+            bankWalletId,
+            cashWalletId: financeIds.cashId,
+            allocations: [{ transaction_id: matchedPayroll.id, allocated_amount: item.amount }],
           });
-          if (existingPayroll) {
-            matchedExistingIds.add(existingPayroll.id);
-            await syncLinkedTransactionsToBankWallet(supabase, {
-              organizationId,
-              bankWalletId,
-              cashWalletId: financeIds.cashId,
-              allocations: [{ transaction_id: existingPayroll.id, allocated_amount: item.amount }],
-            });
-            tx = existingPayroll;
-          }
+          tx = matchedPayroll;
         }
 
         if (!tx) {

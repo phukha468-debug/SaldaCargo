@@ -400,17 +400,28 @@ export function buildDailyExpenses({
   rawExpenseTxs.forEach((tx) => {
     const desc = (tx.description || '').toLowerCase();
     const cat = (tx.category?.name || '').toLowerCase();
+    const catCode = (tx.category?.code || '').toUpperCase();
 
     if (desc.includes('корректировка остатка') || desc.includes('корректировка баланса')) {
       return;
     }
 
     const txDate = tx.transaction_date || tx.created_at;
+    const isFuelTx =
+      catCode.startsWith('FUEL') ||
+      cat.includes('гсм') ||
+      /топлив|гсм|нефтепродукт|бензин|дизел/i.test(desc);
+    const isStaffAdvance =
+      catCode === 'ADVANCE_PAYMENT' ||
+      (Boolean(tx.related_user_id) && desc.includes('аванс')) ||
+      /аванс\s+(сотрудник|водител|механик|грузчик|в\s+сч[её]т\s+зп)|выдача\s+аванса|долг\s*\/\s*аванс|зач[её]т\s+аванса/i.test(
+        desc,
+      );
 
     if (
       desc.includes('комисси') ||
       cat.includes('комисси') ||
-      tx.category?.code?.toUpperCase() === 'COMMISSION' ||
+      catCode === 'COMMISSION' ||
       desc.includes('за входящий перевод') ||
       desc.includes('плата за обслуживание') ||
       desc.includes('плата за пополнение') ||
@@ -429,11 +440,13 @@ export function buildDailyExpenses({
         rawTx: tx,
       });
     } else if (
-      desc.includes('зарплат') ||
-      desc.includes('фот') ||
-      desc.includes('аванс') ||
-      cat.includes('зарплат') ||
-      cat.includes('фот')
+      !isFuelTx &&
+      (catCode.startsWith('PAYROLL_') ||
+        isStaffAdvance ||
+        desc.includes('зарплат') ||
+        desc.includes('фот') ||
+        cat.includes('зарплат') ||
+        cat.includes('фот'))
     ) {
       payrollTxs.push(tx);
     } else if (

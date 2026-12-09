@@ -362,3 +362,185 @@ export async function findUnlinkedExactPayrollMatch(
   const match = exact.find((c: { id: string }) => !linkedSet.has(c.id));
   return match ?? null;
 }
+
+export interface DuplicateExpenseCandidate {
+  id: string;
+  amount: number;
+  description: string;
+  date: string;
+  from_wallet_id: string | null;
+  is_payroll: boolean;
+}
+
+const BALANCE_ADJUSTMENT_RE = /корректировка остатка|корректировка баланса/i;
+const PAYROLL_PAYOUT_RE = /^выплата зарплаты/i;
+
+/**
+ * Ищет все непривязанные к `bank_debit_links` расходные транзакции (Р/С или Сейф)
+ * на точно такую же сумму (±0.01 ₽) в окне ±48 часов.
+ * Используется для блокировки создания дубля при разборе списаний с Р/С (`create_and_link`).
+ */
+export async function findUnlinkedExactExpenseMatch(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  params: {
+    organizationId: string;
+    amount: number;
+    txDateIso: string;
+    bankWalletId?: string;
+    cashWalletId?: string;
+    windowHours?: number;
+    excludeTxIds?: Set<string>;
+  },
+): Promise<DuplicateExpenseCandidate[]> {
+  const centerMs = Date.parse(params.txDateIso);
+  if (!Number.isFinite(centerMs) || params.amount <= 0) return [];
+
+  const windowMs = (params.windowHours ?? 48) * 3600 * 1000;
+  const fromIso = new Date(centerMs - windowMs).toISOString();
+  const toIso = new Date(centerMs + windowMs).toISOString();
+
+  const { data: candidates } = await supabase
+    .from('transactions')
+    .select('id, amount, from_wallet_id, description, transaction_date, created_at')
+    .eq('organization_id', params.organizationId)
+    .eq('direction', 'expense')
+    .eq('lifecycle_status', 'approved')
+    .eq('settlement_status', 'completed')
+    .gte('created_at', fromIso)
+    .lte('created_at', toIso)
+    .order('created_at', { ascending: false });
+
+  if (!Array.isArray(candidates) || candidates.length === 0) return [];
+
+  const allowedWallets =
+    params.bankWalletId || params.cashWalletId
+      ? new Set([params.bankWalletId, params.cashWalletId].filter(Boolean))
+      : null;
+
+  const exact = (
+    candidates as Array<{
+      id: string;
+      amount: string | number;
+      from_wallet_id: string | null;
+      description: string | null;
+      transaction_date?: string | null;
+      created_at?: string | null;
+    }>
+  ).filter((c) => {
+    if (params.excludeTxIds?.has(c.id)) return false;
+    const amt = parseFloat(String(c.amount ?? '0')) || 0;
+    if (Math.abs(amt - params.amount) >= 0.01) return false;
+    const desc = (c.description ?? '').trim();
+    if (BALANCE_ADJUSTMENT_RE.test(desc)) return false;
+    if (allowedWallets && c.from_wallet_id && !allowedWallets.has(c.from_wallet_id)) {
+      return false;
+    }
+    return true;
+  });
+
+  if (exact.length === 0) return [];
+
+  const exactIds = exact.map((c) => c.id);
+  const { data: existingLinks } = await supabase
+    .from('bank_debit_links')
+    .select('transaction_id')
+    .eq('organization_id', params.organizationId)
+    .in('transaction_id', exactIds);
+
+  const linkedSet = new Set(
+    (Array.isArray(existingLinks) ? existingLinks : []).map(
+      (l: { transaction_id: string }) => l.transaction_id,
+    ),
+  );
+
+  const unlinked: DuplicateExpenseCandidate[] = exact
+    .filter((c) => !linkedSet.has(c.id))
+    .map((c) => {
+      const desc = (c.description ?? '').trim();
+      return {
+        id: c.id,
+        amount: Math.round((parseFloat(String(c.amount ?? '0')) || 0) * 100) / 100,
+        description: desc || 'Расход',
+        date: c.transaction_date || c.created_at || params.txDateIso,
+        from_wallet_id: c.from_wallet_id ?? null,
+        is_payroll: PAYROLL_PAYOUT_RE.test(desc),
+      };
+    });
+
+  return unlinked.sort((a, b) => {
+    const aIsBank = params.bankWalletId && a.from_wallet_id === params.bankWalletId ? 1 : 0;
+    const bIsBank = params.bankWalletId && b.from_wallet_id === params.bankWalletId ? 1 : 0;
+    if (bIsBank !== aIsBank) return bIsBank - aIsBank;
+    const aDiff = Math.abs(Date.parse(a.date) - centerMs);
+    const bDiff = Math.abs(Date.parse(b.date) - centerMs);
+    return aDiff - bDiff;
+  });
+}
+
+/**
+ * Проверяет наличие недавнего расхода на точно такую же сумму с того же кошелька (обычно Р/С)
+ * в окне ±24 часов, чтобы предотвратить дубль при ручном добавлении расхода.
+ */
+export async function findRecentDuplicateExpense(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  params: {
+    organizationId: string;
+    walletId: string;
+    amount: number;
+    txDateIso: string;
+    windowHours?: number;
+    excludeTxId?: string;
+  },
+): Promise<DuplicateExpenseCandidate | null> {
+  const centerMs = Date.parse(params.txDateIso);
+  if (!Number.isFinite(centerMs) || params.amount <= 0 || !params.walletId) return null;
+
+  const windowMs = (params.windowHours ?? 24) * 3600 * 1000;
+  const fromIso = new Date(centerMs - windowMs).toISOString();
+  const toIso = new Date(centerMs + windowMs).toISOString();
+
+  const { data: candidates } = await supabase
+    .from('transactions')
+    .select('id, amount, from_wallet_id, description, transaction_date, created_at')
+    .eq('organization_id', params.organizationId)
+    .eq('direction', 'expense')
+    .eq('from_wallet_id', params.walletId)
+    .eq('lifecycle_status', 'approved')
+    .eq('settlement_status', 'completed')
+    .gte('created_at', fromIso)
+    .lte('created_at', toIso)
+    .order('created_at', { ascending: false });
+
+  if (!Array.isArray(candidates) || candidates.length === 0) return null;
+
+  const match = (
+    candidates as Array<{
+      id: string;
+      amount: string | number;
+      from_wallet_id: string | null;
+      description: string | null;
+      transaction_date?: string | null;
+      created_at?: string | null;
+    }>
+  ).find((c) => {
+    if (params.excludeTxId && c.id === params.excludeTxId) return false;
+    const amt = parseFloat(String(c.amount ?? '0')) || 0;
+    if (Math.abs(amt - params.amount) >= 0.01) return false;
+    const desc = (c.description ?? '').trim();
+    if (BALANCE_ADJUSTMENT_RE.test(desc)) return false;
+    return true;
+  });
+
+  if (!match) return null;
+  const desc = (match.description ?? '').trim();
+  return {
+    id: match.id,
+    amount: Math.round((parseFloat(String(match.amount ?? '0')) || 0) * 100) / 100,
+    description: desc || 'Расход',
+    date: match.transaction_date || match.created_at || params.txDateIso,
+    from_wallet_id: match.from_wallet_id ?? null,
+    is_payroll: PAYROLL_PAYOUT_RE.test(desc),
+  };
+}

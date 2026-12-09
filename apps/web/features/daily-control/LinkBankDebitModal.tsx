@@ -20,6 +20,7 @@ export type LinkDebitSubmitPayload =
       bank_operation_date?: string;
       bank_operation_amount: number;
       bank_operation_desc?: string;
+      force_create?: boolean;
       items: Array<{
         category_id?: string | null;
         description: string;
@@ -65,6 +66,11 @@ export function LinkBankDebitModal({
     const exact = candidates.find((c) => Math.abs(c.amount - debitOp.remainingAmount) < 1);
     return exact ? [exact.id] : [];
   });
+  const [forceCreate, setForceCreate] = useState(false);
+  const exactCandidate = useMemo(
+    () => candidates.find((c) => Math.abs(c.amount - debitOp.remainingAmount) < 1) ?? null,
+    [candidates, debitOp.remainingAmount],
+  );
   const [splitRows, setSplitRows] = useState<SplitRow[]>([
     {
       id: `sp-${Date.now()}`,
@@ -180,6 +186,7 @@ export function LinkBankDebitModal({
         bank_operation_date: debitOp.operationDate,
         bank_operation_amount: debitOp.amount,
         bank_operation_desc: debitOp.description,
+        force_create: forceCreate,
         items: validItems,
       });
     }
@@ -356,6 +363,34 @@ export function LinkBankDebitModal({
         ) : (
           /* Вкладка 2: Сплит / Создание новых расходов */
           <div className="p-4 space-y-2.5">
+            {exactCandidate && (
+              <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-amber-900 truncate min-w-0">
+                  ⚠️ Уже есть расход <b>«{exactCandidate.description}»</b> (
+                  {rub(exactCandidate.amount)})
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedIds([exactCandidate.id]);
+                      setMode('existing');
+                    }}
+                    className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer"
+                  >
+                    Привязать
+                  </button>
+                  <label className="flex items-center gap-1 text-amber-800 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={forceCreate}
+                      onChange={(e) => setForceCreate(e.target.checked)}
+                    />
+                    <span>Создать дубль</span>
+                  </label>
+                </div>
+              </div>
+            )}
             <div className="flex items-center justify-between">
               <span className="text-slate-500">
                 Разбейте сумму (или остаток) по статьям расходов:
@@ -483,7 +518,11 @@ export function LinkBankDebitModal({
             </button>
             <button
               type="button"
-              disabled={isPending || selectedAmount <= 0}
+              disabled={
+                isPending ||
+                selectedAmount <= 0 ||
+                (mode === 'split' && Boolean(exactCandidate) && !forceCreate)
+              }
               onClick={handleSubmit}
               className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-black cursor-pointer disabled:opacity-50 transition"
             >

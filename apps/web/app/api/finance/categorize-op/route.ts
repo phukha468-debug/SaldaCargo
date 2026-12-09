@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getVerifiedWebSession } from '@/lib/auth';
 import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
-import { invalidateWalletsCache } from '@saldacargo/domain-service';
+import { findRecentDuplicateExpense, invalidateWalletsCache } from '@saldacargo/domain-service';
 import { invalidateDailyBalanceCache } from '../daily-balance/route';
 import fs from 'fs';
 import path from 'path';
@@ -233,6 +233,32 @@ export async function POST(req: Request) {
               { status: 400 },
             );
           }
+        }
+      }
+
+      // Антидубль: если за ±24ч уже проведён расход с Р/С на точно эту же сумму
+      if (
+        direction === 'expense' &&
+        fromWallet === BANK_ID &&
+        !isFuelPoolTarget &&
+        numAmount > 0 &&
+        !body.allow_duplicate
+      ) {
+        const dup = await findRecentDuplicateExpense(supabase, {
+          organizationId,
+          walletId: BANK_ID,
+          amount: numAmount,
+          txDateIso: txDate,
+        });
+        if (dup) {
+          return NextResponse.json(
+            {
+              error: `Расход с Р/С на ${numAmount.toLocaleString('ru-RU')} ₽ уже проведён («${dup.description}»). Чтобы избежать задвоения, операция заблокирована.`,
+              code: 'DUPLICATE_EXPENSE_FOUND',
+              duplicate_candidate: dup,
+            },
+            { status: 409 },
+          );
         }
       }
 

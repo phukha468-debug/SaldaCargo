@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { TBankOperation } from '../integrations/tbank';
 import {
   computeBankDebitStatuses,
+  findRecentDuplicateExpense,
+  findUnlinkedExactExpenseMatch,
   isBankCommissionOp,
   isPersonalWithdrawalBankOp,
   rankCandidateExpenses,
@@ -161,5 +163,152 @@ describe('bankDebitMatching', () => {
 
     expect(switched).toEqual(['tx-cash']);
     expect(updated).toEqual([{ id: 'tx-cash', payload: { from_wallet_id: 'wallet-bank' } }]);
+  });
+
+  it('finds unlinked exact expense duplicates, prioritizes bank wallet, and excludes linked/fuel-pool/adjustments', async () => {
+    const mockTxs = [
+      {
+        id: 'tx-already-linked',
+        amount: '32300.00',
+        from_wallet_id: 'wallet-bank',
+        description: 'Уже привязано',
+        transaction_date: '2026-12-09T02:40:00Z',
+        created_at: '2026-12-09T02:40:00Z',
+      },
+      {
+        id: 'tx-adjustment',
+        amount: '32300.00',
+        from_wallet_id: 'wallet-bank',
+        description: 'Корректировка остатка Р/С',
+        transaction_date: '2026-12-09T02:42:00Z',
+        created_at: '2026-12-09T02:42:00Z',
+      },
+      {
+        id: 'tx-fuel-card',
+        amount: '32300.00',
+        from_wallet_id: 'wallet-fuel-card',
+        description: 'Расход рейса (Топливная карта)',
+        transaction_date: '2026-12-09T02:43:00Z',
+        created_at: '2026-12-09T02:43:00Z',
+      },
+      {
+        id: 'tx-cash-credit',
+        amount: '32300.00',
+        from_wallet_id: 'wallet-cash',
+        description: 'Кредит (наличные)',
+        transaction_date: '2026-12-09T02:44:00Z',
+        created_at: '2026-12-09T02:44:00Z',
+      },
+      {
+        id: 'tx-bank-credit',
+        amount: '32300.00',
+        from_wallet_id: 'wallet-bank',
+        description: 'Кредит',
+        transaction_date: '2026-12-09T02:45:00Z',
+        created_at: '2026-12-09T02:45:00Z',
+      },
+    ];
+
+    const mockSupabase = {
+      from: (table: string) => {
+        if (table === 'transactions') {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    eq: () => ({
+                      gte: () => ({
+                        lte: () => ({
+                          order: async () => ({ data: mockTxs }),
+                        }),
+                      }),
+                    }),
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        return {
+          select: () => ({
+            eq: () => ({
+              in: async () => ({ data: [{ transaction_id: 'tx-already-linked' }] }),
+            }),
+          }),
+        };
+      },
+    };
+
+    const matches = await findUnlinkedExactExpenseMatch(mockSupabase, {
+      organizationId: 'org-1',
+      amount: 32300,
+      txDateIso: '2026-12-09T02:40:30Z',
+      bankWalletId: 'wallet-bank',
+      cashWalletId: 'wallet-cash',
+    });
+
+    expect(matches.map((m) => m.id)).toEqual(['tx-bank-credit', 'tx-cash-credit']);
+    expect(matches[0]?.is_payroll).toBe(false);
+  });
+
+  it('detects recent manual duplicate expense on the same bank wallet within 24h', async () => {
+    const mockTxs = [
+      {
+        id: 'tx-adj',
+        amount: '32300.00',
+        from_wallet_id: 'wallet-bank',
+        description: 'Корректировка баланса',
+        transaction_date: '2026-12-09T02:40:00Z',
+      },
+      {
+        id: 'tx-existing',
+        amount: '32300.00',
+        from_wallet_id: 'wallet-bank',
+        description: 'Погашение задолженности по кредиту',
+        transaction_date: '2026-12-09T02:40:30Z',
+      },
+    ];
+
+    const mockSupabase = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            eq: () => ({
+              eq: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    gte: () => ({
+                      lte: () => ({
+                        order: async () => ({ data: mockTxs }),
+                      }),
+                    }),
+                  }),
+                }),
+              }),
+            }),
+          }),
+        }),
+      }),
+    };
+
+    const dup = await findRecentDuplicateExpense(mockSupabase, {
+      organizationId: 'org-1',
+      walletId: 'wallet-bank',
+      amount: 32300,
+      txDateIso: '2026-12-09T02:45:00Z',
+    });
+
+    expect(dup?.id).toBe('tx-existing');
+    expect(dup?.amount).toBe(32300);
+
+    const excluded = await findRecentDuplicateExpense(mockSupabase, {
+      organizationId: 'org-1',
+      walletId: 'wallet-bank',
+      amount: 32300,
+      txDateIso: '2026-12-09T02:45:00Z',
+      excludeTxId: 'tx-existing',
+    });
+    expect(excluded).toBeNull();
   });
 });

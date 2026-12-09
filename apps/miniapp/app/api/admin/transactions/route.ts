@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createMiniappApiHandler } from '@/lib/api';
 import {
+  findRecentDuplicateExpense,
   invalidateWalletsCache,
   isBalanceAdjustmentTx,
   isCompanyCashExpense,
@@ -24,6 +25,7 @@ const createTransactionSchema = z.object({
   description: z.string().max(1000).optional().nullable(),
   payment_method: z.enum(['cash', 'bank_transfer']).optional().default('cash'),
   target_pool: z.enum(['none', 'fuel_cube', 'fuel_card']).optional().default('none'),
+  allow_duplicate: z.boolean().optional().default(false),
 });
 
 /** GET /api/admin/transactions?date=YYYY-MM-DD — реальные транзакции за день (без дублей Кубика и ТК) */
@@ -98,6 +100,31 @@ export const POST = createMiniappApiHandler(
             : null
         : null;
     const supabase = createAdminClient();
+
+    // Антидубль при ручном создании расхода с Р/С: блокируем повторную запись на ту же сумму за ±24ч
+    if (
+      body.direction === 'expense' &&
+      body.payment_method === 'bank_transfer' &&
+      !poolTargetWalletId &&
+      !body.allow_duplicate
+    ) {
+      const dup = await findRecentDuplicateExpense(supabase, {
+        organizationId: auth.organizationId,
+        walletId: ids.bankId,
+        amount: parsedAmount,
+        txDateIso: new Date().toISOString(),
+      });
+      if (dup) {
+        return NextResponse.json(
+          {
+            error: `Расход с Р/С на ${parsedAmount.toLocaleString('ru-RU')} ₽ уже проведён («${dup.description}»). Чтобы избежать задвоения, операция заблокирована.`,
+            code: 'DUPLICATE_EXPENSE_FOUND',
+            duplicate_candidate: dup,
+          },
+          { status: 409 },
+        );
+      }
+    }
 
     const { data, error } = await supabase
       .from('transactions')

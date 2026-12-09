@@ -73,6 +73,7 @@ export default function MiniappBankDebitsPage() {
   const [modalTab, setModalTab] = useState<'existing' | 'create'>('existing');
   const [selectedMap, setSelectedMap] = useState<Record<string, string>>({});
   const [splitItems, setSplitItems] = useState<SplitItem[]>([]);
+  const [forceCreate, setForceCreate] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const { data, isLoading, isFetching, refetch } = useQuery<BankDebitsResponse>({
@@ -114,6 +115,7 @@ export default function MiniappBankDebitsPage() {
     setSelectedDebit(debit);
     setModalTab('existing');
     setSelectedMap({});
+    setForceCreate(false);
     setSplitItems([
       {
         category_id: data?.categories?.[0]?.id || '',
@@ -133,6 +135,13 @@ export default function MiniappBankDebitsPage() {
       return Math.abs(a.amount - target) - Math.abs(b.amount - target);
     });
   }, [selectedDebit, data]);
+
+  const exactCandidate = useMemo(() => {
+    if (!selectedDebit) return null;
+    return (
+      rankedCandidates.find((c) => Math.abs(c.amount - selectedDebit.remainingAmount) < 1) ?? null
+    );
+  }, [rankedCandidates, selectedDebit]);
 
   const toggleCandidate = (cand: CandidateExpense) => {
     setSelectedMap((prev) => {
@@ -206,6 +215,7 @@ export default function MiniappBankDebitsPage() {
       bank_operation_date: selectedDebit.operationDate,
       bank_operation_amount: selectedDebit.amount,
       bank_operation_desc: selectedDebit.description,
+      force_create: forceCreate,
       items,
     });
   };
@@ -452,6 +462,38 @@ export default function MiniappBankDebitsPage() {
                 )
               ) : (
                 <div className="space-y-2">
+                  {exactCandidate && (
+                    <div className="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="text-amber-900 truncate min-w-0">
+                        ⚠️ Есть расход «{exactCandidate.description}» (
+                        {fmtMoney(exactCandidate.amount)})
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedMap({
+                              [exactCandidate.id]: String(
+                                Math.min(exactCandidate.amount, selectedDebit.remainingAmount),
+                              ),
+                            });
+                            setModalTab('existing');
+                          }}
+                          className="px-2 py-0.5 rounded bg-amber-600 text-white font-bold"
+                        >
+                          Привязать
+                        </button>
+                        <label className="flex items-center gap-1 text-amber-800">
+                          <input
+                            type="checkbox"
+                            checked={forceCreate}
+                            onChange={(e) => setForceCreate(e.target.checked)}
+                          />
+                          <span>Дубль</span>
+                        </label>
+                      </div>
+                    </div>
+                  )}
                   {splitItems.map((it, idx) => (
                     <div
                       key={idx}
@@ -551,7 +593,9 @@ export default function MiniappBankDebitsPage() {
                 onClick={modalTab === 'existing' ? handleSubmitExisting : handleSubmitCreate}
                 disabled={
                   linkMutation.isPending ||
-                  (modalTab === 'existing' ? selectedExistingTotal <= 0 : splitTotal <= 0)
+                  (modalTab === 'existing'
+                    ? selectedExistingTotal <= 0
+                    : splitTotal <= 0 || (Boolean(exactCandidate) && !forceCreate))
                 }
                 className="bg-blue-600 text-white font-bold text-xs px-4 py-2.5 rounded-xl active:scale-95 disabled:opacity-40"
               >

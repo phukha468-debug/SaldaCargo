@@ -271,14 +271,22 @@ export function classifyBusinessExpenseGroup(
     return 'tax';
   }
 
-  // Проверка ФОТ идёт ДО аренды офиса, чтобы «ЗП офиса и управления» не попадала в «Аренда офиса»
+  // Проверка ФОТ идёт ДО аренды офиса, чтобы «ЗП офиса и управления» не попадала в «Аренда офиса».
+  // Коммерческие авансы поставщикам («Аванс за щебёнку», «Оплата аванса за ...») без сотрудника НЕ считаются ФОТ.
+  const isStaffAdvanceByText =
+    /аванс\s+(сотрудник|водител|механик|грузчик|в\s+сч[её]т\s+зп)|выдача\s+аванса|долг\s*\/\s*аванс|зач[её]т\s+аванса/i.test(
+      combined,
+    ) ||
+    (Boolean(tx.related_user_id) && /аванс/i.test(combined));
+
   const isAnyPayroll =
     catCode === 'PAYROLL_OFFICE' ||
     catCode.startsWith('PAYROLL_') ||
     catCode === 'ADVANCE_PAYMENT' ||
     tx.category_id === ids.payrollDriverCat ||
     tx.category_id === ids.payrollLoaderCat ||
-    /зарплат|фот\b|аванс|зп\b|оклад|выплата\s+сотрудник|преми/i.test(combined);
+    isStaffAdvanceByText ||
+    /зарплат|фот\b|зп\b|оклад|выплата\s+сотрудник|преми/i.test(combined);
 
   if (isAnyPayroll) {
     if (catCode === 'PAYROLL_OFFICE' || OFFICE_ROLE_KEYWORDS.test(combined)) {
