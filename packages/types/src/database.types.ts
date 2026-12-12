@@ -861,6 +861,223 @@ export type Database = {
         };
         Relationships: [];
       };
+      counterparty_prepayments: {
+        Row: {
+          amount: number;
+          bank_transaction_id: string | null;
+          cancelled_reason: string | null;
+          counterparty_id: string;
+          created_at: string;
+          created_by: string | null;
+          document_ref: string | null;
+          id: string;
+          idempotency_key: string;
+          legal_entity_id: string | null;
+          lifecycle_status: Database['public']['Enums']['lifecycle_status'];
+          notes: string | null;
+          organization_id: string;
+          received_date: string;
+          updated_at: string;
+        };
+        Insert: {
+          amount: number;
+          bank_transaction_id?: string | null;
+          cancelled_reason?: string | null;
+          counterparty_id: string;
+          created_at?: string;
+          created_by?: string | null;
+          document_ref?: string | null;
+          id?: string;
+          idempotency_key: string;
+          legal_entity_id?: string | null;
+          lifecycle_status?: Database['public']['Enums']['lifecycle_status'];
+          notes?: string | null;
+          organization_id: string;
+          received_date: string;
+          updated_at?: string;
+        };
+        Update: {
+          amount?: number;
+          bank_transaction_id?: string | null;
+          cancelled_reason?: string | null;
+          counterparty_id?: string;
+          created_at?: string;
+          created_by?: string | null;
+          document_ref?: string | null;
+          id?: string;
+          idempotency_key?: string;
+          legal_entity_id?: string | null;
+          lifecycle_status?: Database['public']['Enums']['lifecycle_status'];
+          notes?: string | null;
+          organization_id?: string;
+          received_date?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'counterparty_prepayments_counterparty_id_fkey';
+            columns: ['counterparty_id'];
+            isOneToOne: false;
+            referencedRelation: 'counterparties';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'counterparty_prepayments_legal_entity_id_fkey';
+            columns: ['legal_entity_id'];
+            isOneToOne: false;
+            referencedRelation: 'legal_entities';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      counterparty_service_presets: {
+        Row: {
+          counterparty_id: string;
+          created_at: string;
+          default_price: number;
+          id: string;
+          is_active: boolean;
+          organization_id: string;
+          service_title: string;
+          sort_order: number;
+          unit: string;
+          updated_at: string;
+        };
+        Insert: {
+          counterparty_id: string;
+          created_at?: string;
+          default_price?: number;
+          id?: string;
+          is_active?: boolean;
+          organization_id: string;
+          service_title: string;
+          sort_order?: number;
+          unit?: string;
+          updated_at?: string;
+        };
+        Update: {
+          counterparty_id?: string;
+          created_at?: string;
+          default_price?: number;
+          id?: string;
+          is_active?: boolean;
+          organization_id?: string;
+          service_title?: string;
+          sort_order?: number;
+          unit?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'counterparty_service_presets_counterparty_id_fkey';
+            columns: ['counterparty_id'];
+            isOneToOne: false;
+            referencedRelation: 'counterparties';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      service_acts: {
+        Row: {
+          act_date: string;
+          act_number: string;
+          cancelled_reason: string | null;
+          counterparty_id: string;
+          created_at: string;
+          created_by: string | null;
+          id: string;
+          idempotency_key: string;
+          legal_entity_id: string | null;
+          lifecycle_status: Database['public']['Enums']['lifecycle_status'];
+          manual_receivable_id: string | null;
+          notes: string | null;
+          organization_id: string;
+          quantity: number;
+          service_title: string;
+          total_amount: number;
+          trip_order_id: string | null;
+          unit: string;
+          unit_price: number;
+          updated_at: string;
+          vat_label: string;
+        };
+        Insert: {
+          act_date: string;
+          act_number: string;
+          cancelled_reason?: string | null;
+          counterparty_id: string;
+          created_at?: string;
+          created_by?: string | null;
+          id?: string;
+          idempotency_key: string;
+          legal_entity_id?: string | null;
+          lifecycle_status?: Database['public']['Enums']['lifecycle_status'];
+          manual_receivable_id?: string | null;
+          notes?: string | null;
+          organization_id: string;
+          quantity?: number;
+          service_title: string;
+          total_amount: number;
+          trip_order_id?: string | null;
+          unit?: string;
+          unit_price: number;
+          updated_at?: string;
+          vat_label?: string;
+        };
+        Update: {
+          act_date?: string;
+          act_number?: string;
+          cancelled_reason?: string | null;
+          counterparty_id?: string;
+          created_at?: string;
+          created_by?: string | null;
+          id?: string;
+          idempotency_key?: string;
+          legal_entity_id?: string | null;
+          lifecycle_status?: Database['public']['Enums']['lifecycle_status'];
+          manual_receivable_id?: string | null;
+          notes?: string | null;
+          organization_id?: string;
+          quantity?: number;
+          service_title?: string;
+          total_amount?: number;
+          trip_order_id?: string | null;
+          unit?: string;
+          unit_price?: number;
+          updated_at?: string;
+          vat_label?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'service_acts_counterparty_id_fkey';
+            columns: ['counterparty_id'];
+            isOneToOne: false;
+            referencedRelation: 'counterparties';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'service_acts_legal_entity_id_fkey';
+            columns: ['legal_entity_id'];
+            isOneToOne: false;
+            referencedRelation: 'legal_entities';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'service_acts_trip_order_id_fkey';
+            columns: ['trip_order_id'];
+            isOneToOne: false;
+            referencedRelation: 'trip_orders';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'service_acts_manual_receivable_id_fkey';
+            columns: ['manual_receivable_id'];
+            isOneToOne: false;
+            referencedRelation: 'manual_receivables';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       defect_log: {
         Row: {
           asset_id: string;

@@ -42,3 +42,12 @@ export {
   type SendPassPackageInput,
   type SendPassPackageResult,
 } from './passDocumentsService';
+
+export {
+  formatActDateLongRu,
+  rublesInWords,
+  buildPartyRequisitesLine,
+  generateServiceActHtml,
+  type ServiceActPartyDetails,
+  type ServiceActPrintInput,
+} from './serviceActHtmlGenerator';

@@ -4,6 +4,7 @@ import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { useState, useEffect } from 'react';
 import { Money } from '@saldacargo/ui';
 import { formatDate, formatPhone } from '@saldacargo/shared';
+import { PrepaymentsPanel } from '@/components/PrepaymentsPanel';
 
 type FollowUp = {
   status: 'active' | 'promised' | 'disputed' | 'bad_debt';
@@ -118,7 +119,9 @@ function EmailCopyButton({ email }: { email: string }) {
 function PromiseDateBadge({ follow_up }: { follow_up: FollowUp | null }) {
   if (!follow_up?.promise_date) return null;
   const today = new Date().toISOString().split('T')[0]!;
-  const diff = Math.floor((new Date(follow_up.promise_date).getTime() - Date.now()) / 86400000);
+  const diff = Math.floor(
+    (new Date(follow_up.promise_date).getTime() - new Date(today).getTime()) / 86400000,
+  );
   const isOverdue = follow_up.promise_date < today;
   return (
     <span
@@ -1187,7 +1190,7 @@ export default function ReceivablesPage() {
   const [editingFollowUpId, setEditingFollowUpId] = useState<string | null>(null);
 
   // Top Tab & Modals
-  const [mainViewTab, setMainViewTab] = useState<'active' | 'archive'>('active');
+  const [mainViewTab, setMainViewTab] = useState<'active' | 'prepayments' | 'archive'>('active');
   const [unsettleModalData, setUnsettleModalData] = useState<UnsettleModalData | null>(null);
 
   // Filters & Search
@@ -1685,6 +1688,18 @@ export default function ReceivablesPage() {
               </button>
               <button
                 type="button"
+                onClick={() => setMainViewTab('prepayments')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  mainViewTab === 'prepayments'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <span className="material-symbols-outlined text-sm">description</span>
+                <span>Предоплаты / По вычету</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setMainViewTab('archive')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                   mainViewTab === 'archive'
@@ -1717,7 +1732,9 @@ export default function ReceivablesPage() {
           </div>
         </div>
 
-        {mainViewTab === 'archive' ? (
+        {mainViewTab === 'prepayments' ? (
+          <PrepaymentsPanel />
+        ) : mainViewTab === 'archive' ? (
           <GlobalArchiveView
             onEditInvoice={(modalData) => setInvoiceModalOrder(modalData)}
             onUnsettle={(modalData) => setUnsettleModalData(modalData)}

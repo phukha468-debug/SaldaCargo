@@ -2160,3 +2160,4 @@ export * from './tripCalc';
 export * from './passDocumentsSchemas';
 export * from './shuttleSchemas';
 export * from './shuttleCalc';
+export * from './prepaymentSchemas';
