@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { TBankOperation } from '../integrations/tbank';
+import { consolidateSplitTBankOperations, type TBankOperation } from '../integrations/tbank';
 import {
   computeBankDebitStatuses,
   findRecentDuplicateExpense,
@@ -310,5 +310,107 @@ describe('bankDebitMatching', () => {
       excludeTxId: 'tx-existing',
     });
     expect(excluded).toBeNull();
+  });
+
+  it('consolidates split T-Bank credit payments sharing rrn+authCode into a single operation and matches existing link', () => {
+    const ops: TBankOperation[] = [
+      makeOp({
+        operationId: '5156ca9b-a64c-5ff4-9554-291b0d1f77c2',
+        operationDate: '2026-12-09T16:26:18Z',
+        authorizationDate: '2026-12-09T02:40:30Z',
+        operationAmount: 7472.97,
+        rubleAmount: 7472.97,
+        category: 'creditPaymentOuter',
+        documentNumber: '674945',
+        rrn: '169310028513',
+        authCode: '935989',
+        description: 'Погашение задолженности по кредиту',
+        payPurpose: 'Погашение основного долга 7130697591',
+        receiver: { name: 'АО "ТБанк"' },
+      }),
+      makeOp({
+        operationId: '91225e23-ed24-00f2-afe8-2a9b356a6c9a',
+        operationDate: '2026-12-09T16:26:18Z',
+        authorizationDate: '2026-12-09T02:40:30Z',
+        operationAmount: 24827.03,
+        rubleAmount: 24827.03,
+        category: 'creditPaymentOuter',
+        documentNumber: '674944',
+        rrn: '169310028513',
+        authCode: '935989',
+        description: 'Погашение задолженности по кредиту',
+        payPurpose: 'Погашение начисленных процентов по договору 7130697591',
+        receiver: { name: 'АО "ТБанк"' },
+      }),
+      makeOp({
+        operationId: 'op-regular',
+        operationAmount: 5000,
+        description: 'Обычный перевод без rrn',
+      }),
+    ];
+
+    const consolidated = consolidateSplitTBankOperations(ops);
+    expect(consolidated).toHaveLength(2);
+    expect(consolidated[0]?.operationId).toBe('91225e23-ed24-00f2-afe8-2a9b356a6c9a');
+    expect(consolidated[0]?.operationAmount).toBe(32300);
+    expect(consolidated[0]?.rubleAmount).toBe(32300);
+    expect(consolidated[0]?.mergedOperationIds).toEqual([
+      '91225e23-ed24-00f2-afe8-2a9b356a6c9a',
+      '5156ca9b-a64c-5ff4-9554-291b0d1f77c2',
+    ]);
+    expect(consolidated[0]?.payPurpose).toContain('Погашение начисленных процентов');
+    expect(consolidated[0]?.payPurpose).toContain('Погашение основного долга');
+
+    const statuses = computeBankDebitStatuses(
+      ops,
+      [],
+      [
+        {
+          id: 'link-credit',
+          bank_operation_id: '91225e23-ed24-00f2-afe8-2a9b356a6c9a',
+          transaction_id: 'tx-credit',
+          allocated_amount: '32300.00',
+        },
+      ],
+    );
+
+    const creditStatus = statuses.find(
+      (s) => s.operationId === '91225e23-ed24-00f2-afe8-2a9b356a6c9a',
+    );
+    expect(creditStatus?.amount).toBe(32300);
+    expect(creditStatus?.linkedAmount).toBe(32300);
+    expect(creditStatus?.remainingAmount).toBe(0);
+    expect(creditStatus?.status).toBe('matched');
+    expect(creditStatus?.isCommission).toBe(false);
+  });
+
+  it('does not misclassify credit payment with commission part as bank commission', () => {
+    const ops: TBankOperation[] = [
+      makeOp({
+        operationId: 'op-credit-comm',
+        operationAmount: 2512.73,
+        category: 'creditPaymentOuter',
+        documentNumber: '114406',
+        rrn: '165175879693',
+        authCode: '835403',
+        description: 'Погашение задолженности по кредиту',
+        payPurpose: 'Погашение комиссии 7048567359',
+      }),
+      makeOp({
+        operationId: 'op-credit-body',
+        operationAmount: 33654.31,
+        category: 'creditPaymentOuter',
+        documentNumber: '114407',
+        rrn: '165175879693',
+        authCode: '835403',
+        description: 'Погашение задолженности по кредиту',
+        payPurpose: 'Погашение основного долга 7048567359',
+      }),
+    ];
+
+    const statuses = computeBankDebitStatuses(ops, [], []);
+    expect(statuses).toHaveLength(1);
+    expect(statuses[0]?.amount).toBe(36167.04);
+    expect(statuses[0]?.isCommission).toBe(false);
   });
 });

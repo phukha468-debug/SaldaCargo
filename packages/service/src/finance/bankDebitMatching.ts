@@ -1,4 +1,4 @@
-import type { TBankOperation } from '../integrations/tbank';
+import { consolidateSplitTBankOperations, type TBankOperation } from '../integrations/tbank';
 
 /**
  * Дата старта полного контроля привязки банковских списаний (29.11.2026 00:00 +05:00).
@@ -99,6 +99,7 @@ export function isBankCommissionOp(
   op: Pick<TBankOperation, 'description' | 'payPurpose' | 'category'>,
 ): boolean {
   if (op.category === 'commission') return true;
+  if (op.category === 'creditPaymentOuter') return false;
   const text = `${op.description || ''} ${op.payPurpose || ''}`.trim();
   return COMMISSION_PATTERNS.some((re) => re.test(text));
 }
@@ -135,16 +136,41 @@ export function computeBankDebitStatuses(
     linksByOp.set(key, list);
   }
 
+  const normalizedOps = consolidateSplitTBankOperations(bankOps);
   const results: UnmatchedBankDebit[] = [];
 
-  for (const op of bankOps) {
+  for (const op of normalizedOps) {
     if (op.typeOfOperation !== 'Debit') continue;
     const total = getBankOpAmount(op);
     if (total <= 0) continue;
 
     const opId = String(op.operationId);
-    const directTx = txByIdemp.get(opId);
-    const opLinks = linksByOp.get(opId) ?? [];
+    const allOpIds = Array.from(
+      new Set([
+        opId,
+        ...(Array.isArray(op.mergedOperationIds) ? op.mergedOperationIds.map(String) : []),
+      ]),
+    );
+
+    const opLinks: BankDebitLinkRecord[] = [];
+    const seenLinkIds = new Set<string>();
+    for (const id of allOpIds) {
+      for (const l of linksByOp.get(id) ?? []) {
+        if (seenLinkIds.has(l.id)) continue;
+        seenLinkIds.add(l.id);
+        opLinks.push(l);
+      }
+    }
+
+    const directTxs: DebitMatchTransaction[] = [];
+    const seenDirectTxIds = new Set<string>();
+    for (const id of allOpIds) {
+      const tx = txByIdemp.get(id);
+      if (tx && !seenDirectTxIds.has(tx.id)) {
+        seenDirectTxIds.add(tx.id);
+        directTxs.push(tx);
+      }
+    }
 
     let linkedAmount = 0;
     const linkedTxIds = new Set<string>();
@@ -155,9 +181,17 @@ export function computeBankDebitStatuses(
         linkedAmount += val;
         if (l.transaction_id) linkedTxIds.add(l.transaction_id);
       }
-    } else if (directTx) {
-      linkedAmount = total;
-      linkedTxIds.add(directTx.id);
+    } else if (directTxs.length > 0) {
+      const firstDirectTx = directTxs[0];
+      if (allOpIds.length === 1 && firstDirectTx) {
+        linkedAmount = total;
+        linkedTxIds.add(firstDirectTx.id);
+      } else {
+        for (const tx of directTxs) {
+          linkedAmount += parseFloat(String(tx.amount ?? '0')) || 0;
+          linkedTxIds.add(tx.id);
+        }
+      }
     }
 
     linkedAmount = Math.round(Math.min(total, linkedAmount) * 100) / 100;

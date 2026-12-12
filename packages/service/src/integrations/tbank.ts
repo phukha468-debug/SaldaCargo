@@ -18,6 +18,9 @@ export interface TBankAccount {
 export interface TBankOperation {
   operationId: string;
   operationDate: string;
+  authorizationDate?: string;
+  trxnPostDate?: string;
+  operationTime?: string;
   typeOfOperation: 'Credit' | 'Debit' | string;
   operationAmount: number;
   rubleAmount?: number;
@@ -25,6 +28,10 @@ export interface TBankOperation {
   payPurpose?: string;
   category?: string;
   documentNumber?: string;
+  rrn?: string;
+  authCode?: string;
+  /** Список исходных operationId, если Т-Банк разбил один платёж на несколько проводок (например, проценты + основной долг по кредиту). */
+  mergedOperationIds?: string[];
   payer?: {
     name?: string;
     inn?: string;
@@ -183,6 +190,111 @@ export async function fetchTBankAccounts(apiToken: string): Promise<TBankAccount
   throw new Error('Не удалось подключиться к Т-Банк API');
 }
 
+function parseDocNumber(docNum?: string): number {
+  if (!docNum) return Number.MAX_SAFE_INTEGER;
+  const n = Number(String(docNum).trim());
+  return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
+}
+
+function roundMoney2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/**
+ * Объединяет сплит-проводки Т-Банка, относящиеся к одной авторизации
+ * (одинаковые `typeOfOperation`, `rrn`, `authCode` и `category`), например
+ * погашение кредита, которое при проведении разбивается банком на проценты и основной долг.
+ *
+ * Главной операцией выбирается проводка с наименьшим `documentNumber` — именно она
+ * сохраняет исходный `operationId` с момента авторизации платежа.
+ */
+export function consolidateSplitTBankOperations(ops: TBankOperation[]): TBankOperation[] {
+  if (!Array.isArray(ops) || ops.length <= 1) return ops;
+
+  const groups = new Map<string, { firstIndex: number; items: TBankOperation[] }>();
+  const singletons: Array<{ index: number; op: TBankOperation }> = [];
+
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i];
+    if (!op) continue;
+    const rrn = typeof op.rrn === 'string' ? op.rrn.trim() : '';
+    const authCode = typeof op.authCode === 'string' ? op.authCode.trim() : '';
+    const category = typeof op.category === 'string' ? op.category.trim() : '';
+
+    if (rrn && authCode) {
+      const key = `${op.typeOfOperation}|${category}|${rrn}|${authCode}`;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.items.push(op);
+      } else {
+        groups.set(key, { firstIndex: i, items: [op] });
+      }
+    } else {
+      singletons.push({ index: i, op });
+    }
+  }
+
+  const output: Array<{ index: number; op: TBankOperation }> = [...singletons];
+
+  for (const { firstIndex, items } of groups.values()) {
+    const firstItem = items[0];
+    if (!firstItem) continue;
+    if (items.length === 1) {
+      output.push({ index: firstIndex, op: firstItem });
+      continue;
+    }
+
+    const sorted = [...items].sort((a, b) => {
+      const docDiff = parseDocNumber(a.documentNumber) - parseDocNumber(b.documentNumber);
+      if (docDiff !== 0) return docDiff;
+      return String(a.operationId).localeCompare(String(b.operationId));
+    });
+
+    const primary = sorted[0];
+    if (!primary) continue;
+    const totalOpAmount = roundMoney2(
+      sorted.reduce((sum, item) => sum + (Number(item.operationAmount) || 0), 0),
+    );
+    const hasRubleAmount = sorted.some((item) => typeof item.rubleAmount === 'number');
+    const totalRubleAmount = hasRubleAmount
+      ? roundMoney2(
+          sorted.reduce(
+            (sum, item) => sum + (Number(item.rubleAmount ?? item.operationAmount) || 0),
+            0,
+          ),
+        )
+      : undefined;
+
+    const mergedIds = Array.from(
+      new Set(
+        sorted.flatMap((item) => [
+          String(item.operationId),
+          ...(Array.isArray(item.mergedOperationIds) ? item.mergedOperationIds.map(String) : []),
+        ]),
+      ),
+    );
+
+    const uniquePurposes = Array.from(
+      new Set(
+        sorted.map((item) => (item.payPurpose || '').replace(/\s+/g, ' ').trim()).filter(Boolean),
+      ),
+    );
+
+    const mergedOp: TBankOperation = {
+      ...primary,
+      operationAmount: totalOpAmount,
+      ...(totalRubleAmount !== undefined ? { rubleAmount: totalRubleAmount } : {}),
+      ...(uniquePurposes.length > 0 ? { payPurpose: uniquePurposes.join(' + ') } : {}),
+      mergedOperationIds: mergedIds,
+    };
+
+    output.push({ index: firstIndex, op: mergedOp });
+  }
+
+  output.sort((a, b) => a.index - b.index);
+  return output.map((entry) => entry.op);
+}
+
 /**
  * Получить выписку операций по счёту из Open API Т-Банка.
  */
@@ -225,7 +337,8 @@ export async function fetchTBankStatement(
         const data = (await requestTBankApi(host, path, token)) as {
           operations?: TBankOperation[];
         } | null;
-        const ops = Array.isArray(data?.operations) ? data.operations : [];
+        const rawOps = Array.isArray(data?.operations) ? data.operations : [];
+        const ops = consolidateSplitTBankOperations(rawOps);
         statementCache.set(cacheKey, { data: ops, timestamp: Date.now() });
         return ops;
       } catch (err: unknown) {
