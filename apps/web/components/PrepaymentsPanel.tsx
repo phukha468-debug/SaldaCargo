@@ -1140,7 +1140,7 @@ export function PrepaymentsPanel() {
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-              <div className="sm:col-span-7">
+              <div className="sm:col-span-6 min-w-0">
                 <label className="block font-bold text-slate-600 mb-1">
                   Наименование услуги в Акте (переменная)
                 </label>
@@ -1150,13 +1150,13 @@ export function PrepaymentsPanel() {
                   value={actModal.serviceTitle}
                   onChange={(e) => setActModal({ ...actModal, serviceTitle: e.target.value })}
                   placeholder="Транспортные услуги по маршруту ..."
-                  className="w-full px-2.5 py-2 border border-slate-300 rounded-lg"
+                  className="w-full min-w-0 px-2.5 py-2 border border-slate-300 rounded-lg"
                 />
               </div>
 
-              <div className="sm:col-span-2">
+              <div className="sm:col-span-3 min-w-0">
                 <label className="block font-bold text-slate-600 mb-1">Кол-во / Ед.</label>
-                <div className="flex gap-1">
+                <div className="grid grid-cols-[54px_1fr] gap-1.5">
                   <input
                     type="number"
                     min="0.01"
@@ -1164,19 +1164,19 @@ export function PrepaymentsPanel() {
                     required
                     value={actModal.quantity}
                     onChange={(e) => setActModal({ ...actModal, quantity: e.target.value })}
-                    className="w-14 px-2 py-2 border border-slate-300 rounded-lg font-mono"
+                    className="w-full min-w-0 px-2 py-2 border border-slate-300 rounded-lg font-mono"
                   />
                   <input
                     type="text"
                     required
                     value={actModal.unit}
                     onChange={(e) => setActModal({ ...actModal, unit: e.target.value })}
-                    className="w-16 px-2 py-2 border border-slate-300 rounded-lg"
+                    className="w-full min-w-0 px-2 py-2 border border-slate-300 rounded-lg"
                   />
                 </div>
               </div>
 
-              <div className="sm:col-span-3">
+              <div className="sm:col-span-3 min-w-0">
                 <label className="block font-bold text-slate-600 mb-1">Цена за ед., ₽</label>
                 <input
                   type="number"
@@ -1185,7 +1185,7 @@ export function PrepaymentsPanel() {
                   required
                   value={actModal.unitPrice}
                   onChange={(e) => setActModal({ ...actModal, unitPrice: e.target.value })}
-                  className="w-full px-2.5 py-2 border border-slate-300 rounded-lg font-mono font-bold"
+                  className="w-full min-w-0 px-2.5 py-2 border border-slate-300 rounded-lg font-mono font-bold"
                 />
               </div>
             </div>

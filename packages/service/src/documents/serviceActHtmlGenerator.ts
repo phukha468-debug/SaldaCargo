@@ -194,6 +194,73 @@ function formatMoneyTableRu(moneyStr: string): string {
   return `${sign}${rubFormatted},${String(kop).padStart(2, '0')}`;
 }
 
+function formatPhoneDisplayRu(raw: string | null | undefined): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  // Если номер записан через точки (например +7.963.0.501.501), заменяем их на пробелы
+  if (trimmed.includes('.')) {
+    return trimmed.replace(/\./g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  // Если уже отформатирован пробелами или дефисами — сохраняем формат пользователя
+  if (/[\s\-()]/.test(trimmed)) {
+    return trimmed;
+  }
+  // Слитный российский номер из 11 цифр (+7XXXXXXXXXX / 7XXXXXXXXXX / 8XXXXXXXXXX)
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length === 11 && (digits.startsWith('7') || digits.startsWith('8'))) {
+    return `+7 ${digits.slice(1, 4)} ${digits.slice(4, 7)} ${digits.slice(7, 9)} ${digits.slice(9, 11)}`;
+  }
+  return trimmed;
+}
+
+const CARGO_VAN_SVG = `<svg class="brand-van-svg" viewBox="0 0 120 112" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <!-- Зеркала -->
+  <rect x="6" y="42" width="12" height="17" rx="3.5" fill="#f29c17" stroke="#1b1f27" stroke-width="2.6"/>
+  <path d="M18 47H24V54H18" fill="#f29c17" stroke="#1b1f27" stroke-width="2.4"/>
+  <rect x="102" y="42" width="12" height="17" rx="3.5" fill="#f29c17" stroke="#1b1f27" stroke-width="2.6"/>
+  <path d="M102 47H96V54H102" fill="#f29c17" stroke="#1b1f27" stroke-width="2.4"/>
+  <!-- Колёса -->
+  <rect x="23" y="92" width="17" height="15" rx="3" fill="#f29c17" stroke="#1b1f27" stroke-width="2.6"/>
+  <rect x="80" y="92" width="17" height="15" rx="3" fill="#f29c17" stroke="#1b1f27" stroke-width="2.6"/>
+  <!-- Основной кузов -->
+  <path d="M27 12C27 7 31 5 60 5C89 5 93 7 93 12L99 42L101 66L100 92C100 95 97 97 93 97H27C23 97 20 95 20 92L19 66L21 42L27 12Z" fill="#f29c17" stroke="#1b1f27" stroke-width="2.8" stroke-linejoin="round"/>
+  <!-- Выштамповка на крыше -->
+  <path d="M38 7L41 18C41.5 20 43 21 45 21H75C77 21 78.5 20 79 18L82 7" stroke="#1b1f27" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M31 11L27 28" stroke="#1b1f27" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M89 11L93 28" stroke="#1b1f27" stroke-width="1.8" stroke-linecap="round"/>
+  <!-- Лобовое стекло -->
+  <path d="M27 32C27.5 29 30 27 34 27H86C90 27 92.5 29 93 32L95 51C95.3 53.5 93.5 55 91 55H29C26.5 55 24.7 53.5 25 51L27 32Z" fill="#f29c17" stroke="#1b1f27" stroke-width="3.2"/>
+  <!-- Пассажирские сиденья слева -->
+  <rect x="35" y="36" width="10" height="7.5" rx="3" fill="#1b1f27"/>
+  <rect x="48" y="36" width="10" height="7.5" rx="3" fill="#1b1f27"/>
+  <path d="M33 49C33 45.5 35.5 44 39 44H54C57.5 44 60 45.5 60 49V54H33V49Z" fill="#1b1f27"/>
+  <!-- Водитель и руль справа -->
+  <rect x="72" y="35" width="10" height="8.5" rx="3.8" fill="#1b1f27"/>
+  <path d="M67 54C67.5 47.5 71 44.5 77 44.5C83 44.5 86.5 47.5 87 54H67Z" fill="#1b1f27"/>
+  <path d="M69.5 53.5C70.8 49.5 73.5 47.8 77 47.8C80.5 47.8 83.2 49.5 84.5 53.5" stroke="#f29c17" stroke-width="2.1" stroke-linecap="round"/>
+  <!-- Линии капота -->
+  <path d="M33 59L38 69" stroke="#1b1f27" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M87 59L82 69" stroke="#1b1f27" stroke-width="2.2" stroke-linecap="round"/>
+  <!-- Фары -->
+  <path d="M22 68L31 64L37 77L23 76Z" fill="#f29c17" stroke="#1b1f27" stroke-width="2.4" stroke-linejoin="round"/>
+  <circle cx="29" cy="71.5" r="3.4" stroke="#1b1f27" stroke-width="2"/>
+  <path d="M98 68L89 64L83 77L97 76Z" fill="#f29c17" stroke="#1b1f27" stroke-width="2.4" stroke-linejoin="round"/>
+  <circle cx="91" cy="71.5" r="3.4" stroke="#1b1f27" stroke-width="2"/>
+  <!-- Решётка радиатора -->
+  <path d="M40 69H80L76 85H44L40 69Z" fill="#1b1f27"/>
+  <path d="M42 74H78M43.5 79H76.5" stroke="#f29c17" stroke-width="2"/>
+  <path d="M51 69L52.5 85M69 69L67.5 85" stroke="#f29c17" stroke-width="1.8"/>
+  <path d="M57 71H63L62.2 77.5L60 79.2L57.8 77.5L57 71Z" fill="#f29c17" stroke="#1b1f27" stroke-width="1.2"/>
+  <!-- Нижний бампер и противотуманки -->
+  <path d="M22 82C28 86 35 88 44 88H76C85 88 92 86 98 82" stroke="#1b1f27" stroke-width="2.2" stroke-linecap="round"/>
+  <circle cx="30" cy="88.5" r="3.2" fill="#1b1f27"/>
+  <circle cx="30" cy="88.5" r="1.4" fill="#f29c17"/>
+  <circle cx="90" cy="88.5" r="3.2" fill="#1b1f27"/>
+  <circle cx="90" cy="88.5" r="1.4" fill="#f29c17"/>
+  <rect x="44" y="90.5" width="32" height="3.2" rx="1.5" fill="#1b1f27"/>
+</svg>`;
+
 /**
  * Генерирует самодостаточную A4 HTML-страницу закрывающего Акта выполненных работ.
  * Все реквизиты и брендинг передаются динамически из карточки организации и контрагента (без хардкода).
@@ -205,34 +272,23 @@ export function generateServiceActHtml(input: ServiceActPrintInput): string {
   const unitPriceFmt = formatMoneyTableRu(input.unitPrice);
   const totalAmountFmt = formatMoneyTableRu(input.totalAmount);
   const wordsLine = escapeHtml(rublesInWords(input.totalAmount));
+  const phoneDisplay = formatPhoneDisplayRu(input.executor.phone);
   const qtyDisplay = Number.isInteger(input.quantity)
     ? String(input.quantity)
     : input.quantity.toLocaleString('ru-RU', { maximumFractionDigits: 2 });
 
   const brandBadgeHtml =
-    input.executor.logoUrl || input.executor.phone || input.executor.brandTitle
+    input.executor.logoUrl || phoneDisplay || input.executor.brandTitle
       ? `
       <div class="brand-badge">
         ${
           input.executor.logoUrl
             ? `<img src="${escapeHtml(input.executor.logoUrl)}" alt="" class="brand-logo" />`
-            : `<svg width="40" height="34" viewBox="0 0 48 40" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect x="8" y="4" width="32" height="26" rx="5" fill="#e59423"/>
-                <rect x="12" y="9" width="24" height="10" rx="2" fill="#222"/>
-                <rect x="6" y="24" width="36" height="8" rx="3" fill="#d17e13"/>
-                <circle cx="13" cy="28" r="2.5" fill="#fff"/>
-                <circle cx="35" cy="28" r="2.5" fill="#fff"/>
-                <rect x="10" y="32" width="6" height="5" rx="1.5" fill="#111"/>
-                <rect x="32" y="32" width="6" height="5" rx="1.5" fill="#111"/>
-              </svg>`
+            : CARGO_VAN_SVG
         }
         <div class="brand-meta">
           <div class="brand-title">${escapeHtml(input.executor.brandTitle || 'ГРУЗОПЕРЕВОЗКИ')}</div>
-          ${
-            input.executor.phone
-              ? `<div class="brand-phone">${escapeHtml(input.executor.phone)}</div>`
-              : ''
-          }
+          ${phoneDisplay ? `<div class="brand-phone">${escapeHtml(phoneDisplay)}</div>` : ''}
         </div>
       </div>`
       : '';
@@ -286,6 +342,10 @@ export function generateServiceActHtml(input: ServiceActPrintInput): string {
       box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
     }
     @media print {
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
       body { background: #ffffff; padding: 0; }
       .toolbar { display: none !important; }
       .sheet { max-width: none; padding: 0; box-shadow: none; border-radius: 0; }
@@ -293,38 +353,61 @@ export function generateServiceActHtml(input: ServiceActPrintInput): string {
     .doc-header {
       display: flex;
       align-items: center;
-      gap: 24px;
-      margin-bottom: 26px;
+      gap: 34px;
+      margin-bottom: 24px;
       flex-wrap: wrap;
     }
     .brand-badge {
-      background: #1c1c1c;
-      border: 2px solid #d98218;
-      border-radius: 8px;
-      padding: 8px 12px;
+      background: #1b1f27;
+      border: 2.5px solid #e89b1c;
+      border-radius: 7px;
+      box-shadow: 0 0 0 1.5px #1b1f27;
+      padding: 6px 12px 6px 10px;
       display: inline-flex;
       align-items: center;
       gap: 10px;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
     }
-    .brand-logo { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; }
+    .brand-van-svg {
+      width: 56px;
+      height: 52px;
+      flex-shrink: 0;
+      display: block;
+    }
+    .brand-logo { width: 52px; height: 52px; object-fit: contain; border-radius: 4px; }
+    .brand-meta {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: center;
+      gap: 4px;
+    }
     .brand-title {
-      color: #e59423;
+      color: #f29c17;
+      font-family: 'Arial Narrow', 'Roboto Condensed', 'Helvetica Neue', Arial, sans-serif;
       font-weight: 800;
-      font-size: 13px;
-      letter-spacing: 0.4px;
+      font-size: 16px;
+      letter-spacing: 0.3px;
       text-transform: uppercase;
-      line-height: 1.15;
+      line-height: 1.05;
+      text-align: center;
     }
     .brand-phone {
-      background: #e59423;
-      color: #111111;
+      background: #f29c17;
+      color: #1b1f27;
+      font-family: 'Arial Narrow', 'Roboto Condensed', 'Helvetica Neue', Arial, sans-serif;
       font-weight: 900;
-      font-size: 13px;
-      padding: 1px 6px;
-      border-radius: 3px;
-      margin-top: 3px;
-      display: inline-block;
-      line-height: 1.2;
+      font-size: 16px;
+      letter-spacing: 0.2px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      display: block;
+      text-align: center;
+      line-height: 1.15;
+      white-space: nowrap;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
     }
     .doc-title {
       font-size: 21px;

@@ -8,7 +8,6 @@ import {
   deleteServicePresetSchema,
   formatKopeksToMoney,
   parseMoneyToKopeks,
-  parseOrganizationSettings,
   patchServiceActSchema,
   type CancelPrepaymentInput,
   type CreatePrepaymentInput,
@@ -1086,7 +1085,6 @@ export async function getServiceActPrintPayload(
     legalEntities[0];
 
   const orgRecord = orgData as { name?: string; inn?: string | null; settings?: unknown } | null;
-  const parsedSettings = parseOrganizationSettings(orgRecord?.settings);
   const cp = cpData as RawCounterpartyRow | null;
   const ownerPhone = (ownerData as { phone?: string | null } | null)?.phone ?? null;
 
@@ -1099,8 +1097,8 @@ export async function getServiceActPrintPayload(
       kpp: chosenLegal?.kpp ?? null,
       legalAddress: chosenLegal?.legal_address ?? null,
       phone: ownerPhone,
-      logoUrl: parsedSettings.branding.logo_url ?? null,
-      brandTitle: parsedSettings.branding.short_name || 'ГРУЗОПЕРЕВОЗКИ',
+      logoUrl: null,
+      brandTitle: 'ГРУЗОПЕРЕВОЗКИ',
     },
     customer: {
       name: cp?.name || 'Заказчик',

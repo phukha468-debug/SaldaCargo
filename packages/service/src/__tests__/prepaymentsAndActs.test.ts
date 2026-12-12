@@ -309,6 +309,10 @@ describe('Prepayments, deduction acts (1 trip = 1 Act & Act without trip) and pr
     expect(html).toContain('Акт № 18 от 11 декабря 2026 г.');
     expect(html).toContain('Тринадцать тысяч рублей');
     expect(html).toContain('ООО &quot;ЗАКАЗЧИК &lt;ТЕСТ&gt;&quot;');
+    expect(html).toContain('ГРУЗОПЕРЕВОЗКИ');
+    expect(html).toContain('+7 900 000 00 00');
+    expect(html).toContain('class="brand-van-svg"');
+    expect(html).toContain('print-color-adjust: exact');
     expect(html).not.toContain('business.tbank.ru');
   });
 });
