@@ -18,6 +18,19 @@ import { rub } from './utils';
 
 type LedgerFilter = 'all' | 'expense' | 'income' | 'unlinked';
 
+type WalletType = 'bank' | 'cash' | 'fuel_card' | 'fuel_cube';
+
+function isWalletType(value: unknown): value is WalletType {
+  return value === 'bank' || value === 'cash' || value === 'fuel_card' || value === 'fuel_cube';
+}
+
+function formatWalletLabel(wallet: WalletType): string {
+  if (wallet === 'bank') return '🏦 Р/С';
+  if (wallet === 'cash') return '🔒 Сейф';
+  if (wallet === 'fuel_cube') return '🛢️ Кубик';
+  return '⛽ ТК';
+}
+
 interface UnifiedRow {
   key: string;
   direction: 'income' | 'expense';
@@ -79,14 +92,15 @@ export function DailyLedgerTable({
     const list: UnifiedRow[] = [];
 
     for (const exp of expenseItems) {
+      const subWallets = exp.isGroup
+        ? new Set(
+            (exp.subItems ?? [])
+              .map((sub) => sub.wallet)
+              .filter((w): w is WalletType => Boolean(w)),
+          )
+        : null;
       const wLabel =
-        exp.wallet === 'bank'
-          ? '🏦 Р/С'
-          : exp.wallet === 'cash'
-            ? '🔒 Сейф'
-            : exp.wallet === 'fuel_cube'
-              ? '🛢️ Кубик'
-              : '⛽ ТК';
+        subWallets && subWallets.size > 1 ? '💳 Разные' : formatWalletLabel(exp.wallet);
       let isLinkedToBank: boolean | null = null;
       if (exp.wallet === 'bank') {
         if (exp.bankOp && !exp.rawTx) {
@@ -114,14 +128,7 @@ export function DailyLedgerTable({
     }
 
     for (const inc of incomeItems) {
-      const wLabel =
-        inc.wallet === 'bank'
-          ? '🏦 Р/С'
-          : inc.wallet === 'cash'
-            ? '🔒 Сейф'
-            : inc.wallet === 'fuel_cube'
-              ? '🛢️ Кубик'
-              : '⛽ ТК';
+      const wLabel = formatWalletLabel(inc.wallet);
       let isLinkedToBank: boolean | null = null;
       if (inc.wallet === 'bank') {
         isLinkedToBank = Boolean(inc.isLinked || (inc.rawTx && !inc.canLinkToTrip));
@@ -495,7 +502,9 @@ export function DailyLedgerTable({
                             {sub.time}
                           </td>
                           <td className="px-2 py-1 text-[10px] text-slate-400 border-r border-slate-100">
-                            {row.walletLabel}
+                            {'wallet' in sub && isWalletType(sub.wallet)
+                              ? formatWalletLabel(sub.wallet)
+                              : row.walletLabel}
                           </td>
                           <td className="px-2 py-1 text-[10px] text-slate-500 border-r border-slate-100">
                             {row.category}

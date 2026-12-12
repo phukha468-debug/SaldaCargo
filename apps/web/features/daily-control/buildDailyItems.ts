@@ -658,18 +658,9 @@ export function buildDailyExpenses({
       const totalPay = sortedPay.reduce((s, t) => s + (parseFloat(t.amount) || 0), 0);
       const latestPay = sortedPay[0];
       const latestPayDate = latestPay ? latestPay.transaction_date || latestPay.created_at : null;
-      expenseItems.push({
-        id: 'group-payroll',
-        title: `Выплата зарплаты сотрудникам (${sortedPay.length} выплат)`,
-        category: 'ФОТ / Зарплата',
-        wallet: 'bank',
-        walletName: 'Сводная выплата',
-        author: 'Бухгалтерия / Директор',
-        amount: totalPay,
-        time: formatTxTime(latestPayDate, period),
-        dateSort: latestPayDate ? new Date(latestPayDate).getTime() : 0,
-        isGroup: true,
-        subItems: sortedPay.map((t) => ({
+      const subItems = sortedPay.map((t) => {
+        const isCash = t.from_wallet_id === CASH_ID;
+        return {
           id: t.id,
           title: t.description || 'Зарплата / Аванс',
           author: t.related_user?.name || 'Сотрудник',
@@ -677,10 +668,29 @@ export function buildDailyExpenses({
           time: formatTxTime(t.transaction_date || t.created_at, period),
           category: 'ФОТ / Зарплата',
           categoryId: t.category_id,
-          wallet: t.from_wallet_id === CASH_ID ? 'cash' : 'bank',
-          walletName: t.from_wallet_id === CASH_ID ? 'Сейф (нал)' : 'Р/С Банк',
+          wallet: (isCash ? 'cash' : 'bank') as 'cash' | 'bank',
+          walletName: isCash ? 'Сейф (нал)' : 'Р/С Банк',
           rawTx: t,
-        })),
+        };
+      });
+      const firstWallet = subItems[0]?.wallet ?? 'bank';
+      const hasMixedWallets = subItems.some((item) => item.wallet !== firstWallet);
+      expenseItems.push({
+        id: 'group-payroll',
+        title: `Выплата зарплаты сотрудникам (${sortedPay.length} выплат)`,
+        category: 'ФОТ / Зарплата',
+        wallet: firstWallet,
+        walletName: hasMixedWallets
+          ? 'Разные счета'
+          : firstWallet === 'cash'
+            ? 'Сейф (нал)'
+            : 'Р/С Банк',
+        author: 'Бухгалтерия / Директор',
+        amount: totalPay,
+        time: formatTxTime(latestPayDate, period),
+        dateSort: latestPayDate ? new Date(latestPayDate).getTime() : 0,
+        isGroup: true,
+        subItems,
       });
     }
   }
