@@ -16,6 +16,11 @@ export function GarageOrdersTab({
   filterType,
   setFilterType,
   onSelectOrder,
+  selectedOrderIds,
+  selectedTotalSum,
+  onToggleSelectOrder,
+  onClearSelection,
+  onOpenCombinedPrint,
 }: {
   activeTab: 'active' | 'pending_payment' | 'archive';
   ordersLoading: boolean;
@@ -28,10 +33,47 @@ export function GarageOrdersTab({
   filterType: 'all' | 'own' | 'client';
   setFilterType: (v: 'all' | 'own' | 'client') => void;
   onSelectOrder: (id: string) => void;
+  selectedOrderIds: string[];
+  selectedTotalSum: number;
+  onToggleSelectOrder: (id: string) => void;
+  onClearSelection: () => void;
+  onOpenCombinedPrint: () => void;
 }) {
+  const selectedSet = new Set(selectedOrderIds);
+
+  const selectionBar =
+    selectedOrderIds.length > 0 ? (
+      <div className="bg-sky-50 border border-sky-200 rounded-xl px-4 py-2 flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-3 text-xs">
+          <span className="font-bold text-sky-950">Выбрано нарядов: {selectedOrderIds.length}</span>
+          <span className="text-sky-700 font-semibold">
+            Итого: <Money amount={selectedTotalSum} />
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenCombinedPrint}
+            className="text-xs font-bold px-3 py-1.5 rounded-lg bg-slate-900 text-white hover:bg-slate-800 shadow-2xs cursor-pointer flex items-center gap-1.5"
+          >
+            <span>🖨</span>
+            <span>Общий заказ-наряд</span>
+          </button>
+          <button
+            type="button"
+            onClick={onClearSelection}
+            className="text-xs font-semibold px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-sky-100 cursor-pointer"
+          >
+            Снять выбор
+          </button>
+        </div>
+      </div>
+    ) : null;
+
   if (activeTab === 'active') {
     return (
       <div className="space-y-3">
+        {selectionBar}
         {/* Панель фильтров: поиск и принадлежность (свой/клиент) */}
         <div className="flex items-center justify-between flex-wrap gap-2 bg-white p-3 rounded-2xl border border-slate-200/80 shadow-2xs">
           <div className="flex items-center gap-2 flex-1 max-w-md">
@@ -107,7 +149,13 @@ export function GarageOrdersTab({
         ) : (
           <div className="space-y-2">
             {filteredActiveOrders.map((o) => (
-              <OrderCard key={o.id} o={o} onSelect={onSelectOrder} />
+              <OrderCard
+                key={o.id}
+                o={o}
+                onSelect={onSelectOrder}
+                checked={selectedSet.has(o.id)}
+                onToggleCheck={onToggleSelectOrder}
+              />
             ))}
           </div>
         )}
@@ -118,6 +166,7 @@ export function GarageOrdersTab({
   if (activeTab === 'pending_payment') {
     return (
       <div className="space-y-3">
+        {selectionBar}
         <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 flex items-center justify-between flex-wrap gap-2">
           <div>
             <h3 className="font-bold text-sm text-amber-950">
@@ -148,7 +197,13 @@ export function GarageOrdersTab({
         ) : (
           <div className="space-y-2">
             {filteredPendingOrders.map((o) => (
-              <OrderCard key={o.id} o={o} onSelect={onSelectOrder} />
+              <OrderCard
+                key={o.id}
+                o={o}
+                onSelect={onSelectOrder}
+                checked={selectedSet.has(o.id)}
+                onToggleCheck={onToggleSelectOrder}
+              />
             ))}
           </div>
         )}
@@ -158,6 +213,7 @@ export function GarageOrdersTab({
 
   return (
     <div className="space-y-3">
+      {selectionBar}
       {/* Фильтры по типу авто и поиск */}
       <div className="flex items-center justify-between flex-wrap gap-2 bg-white p-3 rounded-2xl border border-slate-200/80 shadow-2xs">
         <div className="flex items-center gap-2 flex-1 max-w-md">
@@ -232,7 +288,13 @@ export function GarageOrdersTab({
       ) : (
         <div className="space-y-2">
           {filteredArchiveOrders.map((o) => (
-            <OrderCard key={o.id} o={o} onSelect={onSelectOrder} />
+            <OrderCard
+              key={o.id}
+              o={o}
+              onSelect={onSelectOrder}
+              checked={selectedSet.has(o.id)}
+              onToggleCheck={onToggleSelectOrder}
+            />
           ))}
         </div>
       )}

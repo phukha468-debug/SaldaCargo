@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { cn } from '@saldacargo/ui';
 import { ClientsSection } from '@/features/garage/clients/ClientsSection';
 import { MaintenanceSection } from '@/features/garage/maintenance/MaintenanceSection';
+import { CombinedOrderPrintModal } from '@/features/garage/orders/CombinedOrderPrintModal';
 import { CreateOrderModal } from '@/features/garage/orders/CreateOrderModal';
 import { GarageMetricsBar, type GarageTab } from '@/features/garage/orders/GarageMetricsBar';
 import { GarageOrdersTab } from '@/features/garage/orders/GarageOrdersTab';
@@ -13,7 +14,7 @@ import { OrderDetailModal } from '@/features/garage/orders/detail/OrderDetailMod
 import { DatePeriodNav } from '@/features/garage/settings/DatePeriodNav';
 import { SettingsModal } from '@/features/garage/settings/SettingsModal';
 import type { Asset, MaintenanceItem, Mechanic, TabOrder } from '@/features/garage/types';
-import { getArchiveWeekDates, todayStr } from '@/features/garage/utils';
+import { getArchiveWeekDates, moneyVal, todayStr } from '@/features/garage/utils';
 import { WarehouseSection } from './warehouse-section';
 
 function resolveInitialTab(tabFromQuery: string | null): GarageTab {
@@ -40,6 +41,14 @@ export default function GaragePage() {
   const [showSettings, setShowSettings] = useState(false);
   const [manualSelectedOrderId, setManualSelectedOrderId] = useState<string | null>(null);
   const [dismissedQueryOrderId, setDismissedQueryOrderId] = useState<string | null>(null);
+  const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
+  const [showCombinedPrint, setShowCombinedPrint] = useState(false);
+
+  const toggleSelectOrder = useCallback((id: string) => {
+    setSelectedOrderIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  }, []);
 
   const selectedOrderId =
     manualSelectedOrderId ??
@@ -104,6 +113,25 @@ export default function GaragePage() {
         .then((d) => (Array.isArray(d) ? d : [])),
     staleTime: 60000,
   });
+
+  const selectedOrders = useMemo(() => {
+    if (selectedOrderIds.length === 0) return [];
+    const idSet = new Set(selectedOrderIds);
+    return allOrders.filter((o) => idSet.has(o.id));
+  }, [allOrders, selectedOrderIds]);
+
+  const selectedTotalSum = useMemo(() => {
+    return selectedOrders.reduce((sum, o) => {
+      const worksCost = (o.works ?? [])
+        .filter((w) => w.status !== 'cancelled')
+        .reduce((s, w) => s + moneyVal(w.price_client), 0);
+      const partsCost = (o.parts ?? []).reduce(
+        (s, p) => s + (parseFloat(p.client_price ?? p.unit_price ?? '0') || 0) * (p.quantity || 1),
+        0,
+      );
+      return sum + worksCost + partsCost;
+    }, 0);
+  }, [selectedOrders]);
 
   // 1. В РАБОТЕ: не закрытые и не отменённые
   const activeOrders = useMemo(() => {
@@ -426,6 +454,11 @@ export default function GaragePage() {
           filterType={filterType}
           setFilterType={setFilterType}
           onSelectOrder={(id) => setManualSelectedOrderId(id)}
+          selectedOrderIds={selectedOrderIds}
+          selectedTotalSum={selectedTotalSum}
+          onToggleSelectOrder={toggleSelectOrder}
+          onClearSelection={() => setSelectedOrderIds([])}
+          onOpenCombinedPrint={() => setShowCombinedPrint(true)}
         />
       )}
 
@@ -454,6 +487,20 @@ export default function GaragePage() {
           orderId={selectedOrderId}
           onClose={handleCloseOrderModal}
           mechanics={mechanics}
+        />
+      )}
+
+      {showCombinedPrint && selectedOrders.length > 0 && (
+        <CombinedOrderPrintModal
+          orders={selectedOrders}
+          onClose={() => setShowCombinedPrint(false)}
+          onRemoveOrder={(id) => {
+            setSelectedOrderIds((prev) => {
+              const next = prev.filter((item) => item !== id);
+              if (next.length === 0) setShowCombinedPrint(false);
+              return next;
+            });
+          }}
         />
       )}
     </div>

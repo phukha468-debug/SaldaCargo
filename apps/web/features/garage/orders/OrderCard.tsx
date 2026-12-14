@@ -5,7 +5,17 @@ import { cn } from '@saldacargo/ui';
 import type { TabOrder } from '../types';
 import { fmtDate, moneyVal } from '../utils';
 
-export function OrderCard({ o, onSelect }: { o: TabOrder; onSelect: (id: string) => void }) {
+export function OrderCard({
+  o,
+  onSelect,
+  checked = false,
+  onToggleCheck,
+}: {
+  o: TabOrder;
+  onSelect: (id: string) => void;
+  checked?: boolean;
+  onToggleCheck?: (id: string) => void;
+}) {
   const qc = useQueryClient();
   const patch = useMutation({
     mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) =>
@@ -61,11 +71,26 @@ export function OrderCard({ o, onSelect }: { o: TabOrder; onSelect: (id: string)
       onClick={() => onSelect(o.id)}
       className={cn(
         'bg-white border rounded-xl px-4 py-2.5 cursor-pointer hover:border-slate-300 hover:shadow-xs transition-all flex items-center justify-between gap-3',
-        isReview ? 'border-amber-200 bg-amber-50/20' : 'border-slate-200',
+        checked
+          ? 'border-sky-400 bg-sky-50/40 ring-1 ring-sky-200'
+          : isReview
+            ? 'border-amber-200 bg-amber-50/20'
+            : 'border-slate-200',
       )}
     >
-      {/* Left: number + type + vehicle + tags */}
+      {/* Left: checkbox + number + type + vehicle + tags */}
       <div className="flex items-center gap-2 flex-1 min-w-0">
+        {onToggleCheck && (
+          <input
+            type="checkbox"
+            checked={checked}
+            onChange={() => onToggleCheck(o.id)}
+            onClick={(e) => e.stopPropagation()}
+            aria-label={`Выбрать наряд НЗ-${o.order_number}`}
+            title="Выбрать для общего заказ-наряда"
+            className="w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 cursor-pointer shrink-0"
+          />
+        )}
         <span className="font-mono text-xs font-black text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded shrink-0">
           НЗ-{o.order_number}
         </span>

@@ -51,3 +51,16 @@ export {
   type ServiceActPartyDetails,
   type ServiceActPrintInput,
 } from './serviceActHtmlGenerator';
+
+export {
+  calculateCombinedGarageTotals,
+  renderCombinedGarageOrderHtml,
+  type CombinedGarageOrderDocType,
+  type CombinedGarageOrderWork,
+  type CombinedGarageOrderPart,
+  type CombinedGarageOrderItem,
+  type CombinedGaragePrintSettings,
+  type CombinedGaragePrintOverrides,
+  type CombinedGaragePrintInput,
+  type CombinedGarageTotals,
+} from './garageCombinedOrderPrint';
