@@ -1,3 +1,5 @@
+import { cleanOrderNotes } from '@saldacargo/shared';
+
 export type CombinedGarageOrderDocType = 'works' | 'agreement' | 'parts';
 
 export interface CombinedGarageOrderWork {
@@ -502,18 +504,20 @@ ${partsSection}
       : '';
 
   const problemNotes = sortedOrders
-    .filter((o) => Boolean(o.problem_description?.trim()))
+    .map((o) => ({ orderNumber: o.order_number, text: cleanOrderNotes(o.problem_description) }))
+    .filter((item) => item.text.length > 0)
     .map(
-      (o) =>
-        `<div><span class="nz-tag">НЗ-${o.order_number}</span>${escapeHtml(o.problem_description)}</div>`,
+      (item) =>
+        `<div><span class="nz-tag">НЗ-${item.orderNumber}</span>${escapeHtml(item.text)}</div>`,
     )
     .join('');
 
   const mechanicNotes = sortedOrders
-    .filter((o) => Boolean(o.mechanic_note?.trim()))
+    .map((o) => ({ orderNumber: o.order_number, text: cleanOrderNotes(o.mechanic_note) }))
+    .filter((item) => item.text.length > 0)
     .map(
-      (o) =>
-        `<div><span class="nz-tag">НЗ-${o.order_number}</span>${escapeHtml(o.mechanic_note)}</div>`,
+      (item) =>
+        `<div><span class="nz-tag">НЗ-${item.orderNumber}</span>${escapeHtml(item.text)}</div>`,
     )
     .join('');
 

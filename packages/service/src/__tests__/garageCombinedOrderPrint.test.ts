@@ -229,4 +229,40 @@ describe('renderCombinedGarageOrderHtml', () => {
     expect(partsHtml).toContain('СВОДНЫЙ ПЕРЕЧЕНЬ ЗАПЧАСТЕЙ');
     expect(partsHtml).toContain('1\u00A0200 ₽');
   });
+
+  it('strips internal [ORDER_DATES:...] service tags from mechanic notes and hides empty note box', () => {
+    const html = renderCombinedGarageOrderHtml({
+      orders: [
+        makeOrder({
+          order_number: 198,
+          mechanic_note:
+            '[ORDER_DATES:{"started_at":"2026-12-13T08:00:00.000Z","completed_at":"2026-12-13T17:00:00.000Z"}]',
+        }),
+        makeOrder({
+          order_number: 199,
+          mechanic_note:
+            'Проверить уровень масла [ORDER_DATES:{"started_at":"2026-12-13T08:00:00.000Z"}]',
+        }),
+      ],
+      doc: 'works',
+      settings: SETTINGS,
+    });
+
+    expect(html).not.toContain('ORDER_DATES');
+    expect(html).toContain('Проверить уровень масла');
+    expect(html).not.toContain('НЗ-198</span></div>');
+
+    const htmlOnlyTag = renderCombinedGarageOrderHtml({
+      orders: [
+        makeOrder({
+          order_number: 198,
+          mechanic_note: '[ORDER_DATES:{"started_at":"2026-12-13T08:00:00.000Z"}]',
+        }),
+      ],
+      doc: 'works',
+      settings: SETTINGS,
+    });
+
+    expect(htmlOnlyTag).not.toContain('Детали выполнения (заметки мастера):');
+  });
 });

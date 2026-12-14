@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
+import { cleanOrderNotes } from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -129,6 +130,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   <div class="info-row"><span class="info-label">Ставка нормачаса:</span><span class="info-value">${hourlyRate.toLocaleString('ru-RU')} ₽/н·ч</span></div>
 </div>`;
 
+  const cleanProblemNote = cleanOrderNotes(order.problem_description);
+  const cleanMechanicNote = cleanOrderNotes(order.mechanic_note);
+  const cleanAdminNote = cleanOrderNotes(order.admin_note);
+
   if (doc === 'parts') {
     // Документ только для запчастей — внутренний, для закупки у поставщиков
     const partsRows = parts
@@ -176,7 +181,7 @@ ${headerHtml('ПЕРЕЧЕНЬ ЗАПЧАСТЕЙ', 'Запчасти')}
     <tr><td class="grand">ИТОГО запчасти:</td><td class="right grand">${partsTotal.toLocaleString('ru-RU')} ₽</td></tr>
   </table>
 </div>
-${order.problem_description ? `<div class="note-box"><div class="note-label">Описание проблемы:</div>${order.problem_description}</div>` : ''}
+${cleanProblemNote ? `<div class="note-box"><div class="note-label">Описание проблемы:</div>${cleanProblemNote}</div>` : ''}
 <div class="signatures" style="margin-top:24px">
   <div>
     <div class="sig-line">Выдал запчасти: _______________________</div>
@@ -246,7 +251,7 @@ ${headerHtml('ЗАКАЗ-НАРЯД НА СОГЛАСОВАНИЕ', 'Предв�
   </table>
 </div>
 
-${order.problem_description ? `<div class="note-box"><div class="note-label">Заявленная неисправность (со слов клиента):</div>${order.problem_description}</div>` : ''}
+${cleanProblemNote ? `<div class="note-box"><div class="note-label">Заявленная неисправность (со слов клиента):</div>${cleanProblemNote}</div>` : ''}
 
 <div class="note-box" style="background:#fffbe0;border:1px solid #fde047;margin-top:14px;padding:10px 12px;font-size:10px;line-height:1.45;color:#713f12;">
   <div style="font-weight:700;color:#854d0e;margin-bottom:4px;font-size:10.5px;">Согласование условий выполнения работ:</div>
@@ -328,9 +333,9 @@ ${headerHtml('АКТ ВЫПОЛНЕННЫХ РАБОТ', 'После выпол�
   </table>
 </div>
 
-${order.problem_description ? `<div class="note-box"><div class="note-label">Заявленная неисправность:</div>${order.problem_description}</div>` : ''}
-${order.mechanic_note ? `<div class="note-box"><div class="note-label">Детали выполнения (заметки мастера):</div>${order.mechanic_note}</div>` : ''}
-${order.admin_note ? `<div class="note-box"><div class="note-label">Примечание администратора:</div>${order.admin_note}</div>` : ''}
+${cleanProblemNote ? `<div class="note-box"><div class="note-label">Заявленная неисправность:</div>${cleanProblemNote}</div>` : ''}
+${cleanMechanicNote ? `<div class="note-box"><div class="note-label">Детали выполнения (заметки мастера):</div>${cleanMechanicNote}</div>` : ''}
+${cleanAdminNote ? `<div class="note-box"><div class="note-label">Примечание администратора:</div>${cleanAdminNote}</div>` : ''}
 
 <div class="note-box" style="background:#f8fafc;border:1px solid #cbd5e1;margin-top:14px;padding:10px 12px;font-size:10px;line-height:1.45;color:#334155;">
   <div style="font-weight:700;color:#0f172a;margin-bottom:4px;font-size:10.5px;">Приемка выполненных работ:</div>
