@@ -21,7 +21,7 @@ export interface TripEditModalProps {
 }
 
 type TripKind = 'intercity' | 'local' | 'prr';
-type OrderPayMethod = 'bank_invoice' | 'cash' | 'debt_cash';
+type OrderPayMethod = 'qr' | 'cash' | 'debt_cash';
 
 interface EditableOrder {
   id: string;
@@ -60,9 +60,9 @@ const PAY_OPTIONS: Array<{
   activeCls: string;
 }> = [
   {
-    value: 'bank_invoice',
-    icon: '🏦',
-    label: 'Р/С',
+    value: 'qr',
+    icon: '⚡',
+    label: 'QR',
     activeCls: 'border-purple-600 bg-purple-50 ring-2 ring-purple-200 text-purple-900',
   },
   {
@@ -94,7 +94,7 @@ function normalizeTripKind(raw: unknown): TripKind {
 function normalizePayMethod(raw: unknown): OrderPayMethod {
   if (raw === 'cash') return 'cash';
   if (raw === 'debt_cash' || raw === 'debt') return 'debt_cash';
-  return 'bank_invoice';
+  return 'qr';
 }
 
 function parseCubeLiters(desc: string | null | undefined): string {
