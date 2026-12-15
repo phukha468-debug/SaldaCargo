@@ -319,81 +319,85 @@ export function VehicleGroupCard({
       {/* Group Content */}
       {isExpanded && (
         <div className="p-4 bg-slate-50/50 border-t border-slate-100 space-y-4">
-          <div className="bg-white rounded-xl p-3 sm:p-4 border border-slate-200/90 shadow-2xs space-y-2.5 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-3 sm:gap-5">
-                <div>
-                  <span className="text-slate-400 block text-[9px] uppercase font-bold tracking-wider">
-                    ЗП водителя (за руль)
-                  </span>
-                  <span className="font-extrabold text-slate-800 text-sm">
-                    <Money amount={group.driverCarPayroll.toFixed(2)} />
-                  </span>
-                  {group.driverLoaderPayroll > 0 && (
-                    <span
-                      className="block text-[10px] text-amber-600 font-semibold"
-                      title="Доплата водителю за то, что грузил сам"
-                    >
-                      +{Math.round(group.driverLoaderPayroll).toLocaleString('ru-RU')} ₽ за погрузку
+          {group.trips.length > 1 && (
+            <div className="bg-white rounded-xl p-3 sm:p-4 border border-slate-200/90 shadow-2xs space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3 sm:gap-5">
+                  <div>
+                    <span className="text-slate-400 block text-[9px] uppercase font-bold tracking-wider">
+                      ЗП водителя (за руль)
                     </span>
+                    <span className="font-extrabold text-slate-800 text-sm">
+                      <Money amount={group.driverCarPayroll.toFixed(2)} />
+                    </span>
+                    {group.driverLoaderPayroll > 0 && (
+                      <span
+                        className="block text-[10px] text-amber-600 font-semibold"
+                        title="Доплата водителю за то, что грузил сам"
+                      >
+                        +{Math.round(group.driverLoaderPayroll).toLocaleString('ru-RU')} ₽ за
+                        погрузку
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="h-8 w-px bg-slate-200 hidden sm:block" />
+
+                  <div>
+                    <span className="text-slate-400 block text-[9px] uppercase font-bold tracking-wider">
+                      Выплаты бригаде грузчиков
+                    </span>
+                    <span className="font-extrabold text-slate-700 text-sm">
+                      <Money amount={group.loaderPayroll.toFixed(2)} />
+                    </span>
+                    <span className="block text-[10px] text-slate-400">
+                      Всего за ПРР: {Math.round(group.totalLoadingPayroll).toLocaleString('ru-RU')}{' '}
+                      ₽
+                    </span>
+                  </div>
+
+                  {group.loaderProfit > 0 && (
+                    <>
+                      <div className="h-8 w-px bg-slate-200 hidden sm:block" />
+                      <div>
+                        <span className="text-slate-400 block text-[9px] uppercase font-bold tracking-wider">
+                          Оплачено клиентами за ПРР
+                        </span>
+                        <span className="font-extrabold text-slate-900 text-sm">
+                          <Money amount={group.loadingBilled.toFixed(2)} />
+                        </span>
+                        <span className="block text-[10px] text-slate-400">в чеках заказов</span>
+                      </div>
+                      <div className="h-8 w-px bg-slate-200 hidden sm:block" />
+                      <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5 flex items-center gap-2">
+                        <span className="material-symbols-outlined text-emerald-600 text-[20px]">
+                          payments
+                        </span>
+                        <div>
+                          <span className="text-emerald-800 block text-[9px] uppercase font-black tracking-wider">
+                            Прибыль компании с ПРР
+                          </span>
+                          <span className="font-black text-emerald-600 text-sm sm:text-base">
+                            +{Math.round(group.loaderProfit).toLocaleString('ru-RU')} ₽
+                          </span>
+                        </div>
+                      </div>
+                    </>
                   )}
                 </div>
 
-                <div className="h-8 w-px bg-slate-200 hidden sm:block" />
-
-                <div>
-                  <span className="text-slate-400 block text-[9px] uppercase font-bold tracking-wider">
-                    Выплаты бригаде грузчиков
-                  </span>
-                  <span className="font-extrabold text-slate-700 text-sm">
-                    <Money amount={group.loaderPayroll.toFixed(2)} />
-                  </span>
-                  <span className="block text-[10px] text-slate-400">
-                    Всего за ПРР: {Math.round(group.totalLoadingPayroll).toLocaleString('ru-RU')} ₽
-                  </span>
-                </div>
-
-                {group.loaderProfit > 0 && (
-                  <>
-                    <div className="h-8 w-px bg-slate-200 hidden sm:block" />
-                    <div>
-                      <span className="text-slate-400 block text-[9px] uppercase font-bold tracking-wider">
-                        Оплачено клиентами за ПРР
-                      </span>
-                      <span className="font-extrabold text-slate-900 text-sm">
-                        <Money amount={group.loadingBilled.toFixed(2)} />
-                      </span>
-                      <span className="block text-[10px] text-slate-400">в чеках заказов</span>
-                    </div>
-                    <div className="h-8 w-px bg-slate-200 hidden sm:block" />
-                    <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5 flex items-center gap-2">
-                      <span className="material-symbols-outlined text-emerald-600 text-[20px]">
-                        payments
-                      </span>
-                      <div>
-                        <span className="text-emerald-800 block text-[9px] uppercase font-black tracking-wider">
-                          Прибыль компании с ПРР
-                        </span>
-                        <span className="font-black text-emerald-600 text-sm sm:text-base">
-                          +{Math.round(group.loaderProfit).toLocaleString('ru-RU')} ₽
-                        </span>
-                      </div>
-                    </div>
-                  </>
-                )}
+                {group.loaderProfit > 0 ? (
+                  <div className="text-[10px] text-slate-400 font-medium">
+                    ПРР: 70% оплата рабочим · 30% прибыль компании
+                  </div>
+                ) : group.totalLoadingPayroll > 0 ? (
+                  <div className="text-[10px] text-slate-400 font-medium italic">
+                    * До 01.09.2026 маржа с ПРР не взималась (100% выплата рабочим)
+                  </div>
+                ) : null}
               </div>
-
-              {group.loaderProfit > 0 ? (
-                <div className="text-[10px] text-slate-400 font-medium">
-                  ПРР: 70% оплата рабочим · 30% прибыль компании
-                </div>
-              ) : group.totalLoadingPayroll > 0 ? (
-                <div className="text-[10px] text-slate-400 font-medium italic">
-                  * До 01.09.2026 маржа с ПРР не взималась (100% выплата рабочим)
-                </div>
-              ) : null}
             </div>
-          </div>
+          )}
 
           {group.trips.length > 0 && (
             <div className="space-y-2">
