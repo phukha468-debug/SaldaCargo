@@ -10,7 +10,7 @@ import {
   auditTripFuel,
   isStrictDocCounterparty,
 } from '@saldacargo/shared';
-import { syncStrictOrdersForTrip } from '@saldacargo/domain-service';
+import { invalidateWalletsCache, syncStrictOrdersForTrip } from '@saldacargo/domain-service';
 
 async function updateAssetFuelAfterApproval(supabase: any, tripId: string) {
   try {
@@ -216,6 +216,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
       if (tripNoteData.lifecycle_status === 'approved') {
         await syncTripFinancials(supabase, id, adminId);
+        invalidateWalletsCache();
       }
 
       if (body.action === 'toggle_cash_hold' || !body.action) {
@@ -253,7 +254,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     }
 
     const { error: tripError } = await (supabase.from('trips') as any)
-      .update({ lifecycle_status: 'approved' })
+      .update({
+        lifecycle_status: 'approved',
+        approved_by: adminId,
+        approved_at: new Date().toISOString(),
+      })
       .eq('id', id);
 
     if (tripError) return NextResponse.json({ error: tripError.message }, { status: 500 });
@@ -293,6 +298,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
     await syncTripFinancials(supabase, id, adminId);
     await updateAssetFuelAfterApproval(supabase, id);
+    invalidateWalletsCache(trip.organization_id || undefined);
 
     return NextResponse.json({ ok: true, action: 'approved' });
   }

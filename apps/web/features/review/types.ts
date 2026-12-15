@@ -49,6 +49,9 @@ export interface TripForReview {
   };
   driver: { id: string; name: string };
   loader: { id: string; name: string } | null;
+  approved_by?: string | null;
+  approved_at?: string | null;
+  approver?: { id: string; name: string } | null;
   trip_orders: TripOrder[];
   trip_expenses: Array<{
     id: string;

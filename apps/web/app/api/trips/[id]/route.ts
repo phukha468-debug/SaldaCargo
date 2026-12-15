@@ -2,6 +2,8 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getVerifiedWebUserId } from '@/lib/auth';
 import { syncTripFinancials } from '@/lib/tripFinancials';
+import { invalidateWalletsCache } from '@saldacargo/domain-service';
+import { invalidateDailyBalanceCache } from '@/app/api/finance/daily-balance/route';
 import { syncStrictOrdersForTrip } from '@/lib/orderTripSync';
 import {
   DEFAULT_ORGANIZATION_ID,
@@ -505,6 +507,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
     const adminId = (await getVerifiedWebUserId()) ?? null;
     await syncTripFinancials(supabase, id, adminId);
+    invalidateWalletsCache(trip.organization_id || undefined);
+    invalidateDailyBalanceCache();
 
     // Если рейс уже утверждён — пересинхронизируем «Сбор документов» (orders),
     // чтобы добавленные/изменённые заказы строгих контрагентов сразу появились в docs_collection
@@ -543,6 +547,8 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
 
     const adminId = (await getVerifiedWebUserId()) ?? null;
     await syncTripFinancials(supabase, id, adminId);
+    invalidateWalletsCache();
+    invalidateDailyBalanceCache();
 
     return NextResponse.json({ ok: true });
   } catch (err: any) {

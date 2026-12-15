@@ -421,4 +421,118 @@ describe('syncTripFinancials', () => {
     const personalTx = inserts.find((i) => i.payload?.amount === '2500.00');
     expect(personalTx?.payload?.from_wallet_id).toBe(FINANCIAL_WALLETS.CASH);
   });
+
+  it('does not revert an already collected (completed) CASH_COLLECT hold back to pending', async () => {
+    const tripId = 'trip-hold-collected-1';
+    const { supabase, ops } = createMockSupabase({
+      trip: {
+        id: tripId,
+        trip_number: 1176,
+        driver_id: 'driver-1',
+        driver: { id: 'driver-1', name: 'Полещук' },
+        started_at: '2026-12-14T14:14:37Z',
+        lifecycle_status: 'approved',
+        admin_note: '[CASH_NOT_SURRENDERED]',
+        driver_note: '',
+        trip_orders: [
+          {
+            id: 'ord-1',
+            amount: '2700.00',
+            payment_method: 'cash',
+            settlement_status: 'completed',
+            lifecycle_status: 'approved',
+            driver_pay: '0',
+            counterparty: { name: 'Анжела' },
+          },
+        ],
+      },
+      transactions: [
+        {
+          id: 'hold-tx-1',
+          organization_id: '00000000-0000-4000-8000-000000000001',
+          trip_id: tripId,
+          category_id: FINANCIAL_CATEGORIES.CASH_COLLECT,
+          settlement_status: 'completed',
+          lifecycle_status: 'approved',
+          amount: '2700.00',
+        },
+      ],
+    });
+
+    await syncTripFinancials(supabase, tripId, 'admin-1');
+
+    const holdUpdates = ops.filter(
+      (o) =>
+        o.table === 'transactions' &&
+        o.action === 'update' &&
+        o.filters.some((f) => f.col === 'id' && f.val === 'hold-tx-1'),
+    );
+    expect(holdUpdates).toHaveLength(0);
+
+    const safeInserts = ops.filter(
+      (o) =>
+        o.table === 'transactions' &&
+        o.action === 'insert' &&
+        o.payload?.category_id === FINANCIAL_CATEGORIES.TRIP_REVENUE &&
+        o.payload?.to_wallet_id === FINANCIAL_WALLETS.CASH,
+    );
+    expect(safeInserts).toHaveLength(0);
+  });
+
+  it('does not create duplicate CASH TRIP_REVENUE when hold was already collected and tag is cleared', async () => {
+    const tripId = 'trip-hold-collected-2';
+    const { supabase, ops } = createMockSupabase({
+      trip: {
+        id: tripId,
+        trip_number: 1176,
+        driver_id: 'driver-1',
+        driver: { id: 'driver-1', name: 'Полещук' },
+        started_at: '2026-12-14T14:14:37Z',
+        lifecycle_status: 'approved',
+        admin_note: null,
+        driver_note: null,
+        trip_orders: [
+          {
+            id: 'ord-1',
+            amount: '2700.00',
+            payment_method: 'cash',
+            settlement_status: 'completed',
+            lifecycle_status: 'approved',
+            driver_pay: '0',
+            counterparty: { name: 'Анжела' },
+          },
+        ],
+      },
+      transactions: [
+        {
+          id: 'hold-tx-2',
+          organization_id: '00000000-0000-4000-8000-000000000001',
+          trip_id: tripId,
+          category_id: FINANCIAL_CATEGORIES.CASH_COLLECT,
+          settlement_status: 'completed',
+          lifecycle_status: 'approved',
+          amount: '2700.00',
+        },
+      ],
+    });
+
+    await syncTripFinancials(supabase, tripId, 'admin-1');
+
+    const safeInserts = ops.filter(
+      (o) =>
+        o.table === 'transactions' &&
+        o.action === 'insert' &&
+        o.payload?.category_id === FINANCIAL_CATEGORIES.TRIP_REVENUE &&
+        o.payload?.to_wallet_id === FINANCIAL_WALLETS.CASH,
+    );
+    expect(safeInserts).toHaveLength(0);
+
+    const holdDeletes = ops.filter(
+      (o) =>
+        o.table === 'transactions' &&
+        o.action === 'delete' &&
+        o.filters.some((f) => f.col === 'id' && f.val === 'hold-tx-2'),
+    );
+    expect(holdDeletes).toHaveLength(0);
+  });
 });

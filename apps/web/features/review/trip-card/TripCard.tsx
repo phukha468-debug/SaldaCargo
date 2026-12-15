@@ -13,7 +13,13 @@ import {
 import type { TripForReview } from '../types';
 import { calcTrip } from '../utils';
 import { TripCardOrdersTable } from './TripCardOrdersTable';
-import { TripFuelAuditModal, TripWialonAuditModal } from './TripAuditModals';
+import {
+  TripFuelAuditModal,
+  TripWialonAuditModal,
+  TripReviewerModal,
+  formatApprovedAt,
+  getReviewerInitials,
+} from './TripAuditModals';
 
 export function TripCard({
   trip,
@@ -64,7 +70,9 @@ export function TripCard({
   const wialonAudit = auditTripWialon(trip);
   const queryClient = useQueryClient();
   const [showWialonModal, setShowWialonModal] = useState(false);
+  const [showReviewerModal, setShowReviewerModal] = useState(false);
   const [isApplyingWialon, setIsApplyingWialon] = useState(false);
+  const approvedAtText = formatApprovedAt(trip.approved_at);
   const [togglingCashHold, setTogglingCashHold] = useState(false);
 
   const handleToggleCashHold = async (checked: boolean) => {
@@ -87,6 +95,9 @@ export function TripCard({
             queryKey: ['receivable-settlements'],
             refetchType: 'all',
           }),
+          queryClient.invalidateQueries({ queryKey: ['wallets'], refetchType: 'all' }),
+          queryClient.invalidateQueries({ queryKey: ['daily-balance'], refetchType: 'all' }),
+          queryClient.invalidateQueries({ queryKey: ['staff-accountable'], refetchType: 'all' }),
         ]);
         await Promise.all([
           queryClient.refetchQueries({ queryKey: ['trips-review'] }),
@@ -385,8 +396,23 @@ export function TripCard({
             </div>
           </div>
 
-          {/* Right: edit + chevron */}
+          {/* Right: reviewer mini-button + edit + chevron */}
           <div className="flex items-center gap-1 shrink-0">
+            {trip.approver?.name && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowReviewerModal(true);
+                }}
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-[10px] font-black tracking-wide shadow-xs cursor-pointer transition-all shrink-0 mr-0.5"
+                title={`Ревью подтвердил: ${trip.approver.name}${approvedAtText ? ` · ${approvedAtText}` : ''}\nНажмите для подробностей`}
+                aria-label={`Ревью подтвердил: ${trip.approver.name}`}
+              >
+                <span className="text-indigo-200">✓</span>
+                <span>{getReviewerInitials(trip.approver.name)}</span>
+              </button>
+            )}
             <button
               onClick={(e) => {
                 e.stopPropagation();
@@ -607,17 +633,35 @@ export function TripCard({
                 </span>
               </div>
             )}
-            {isWialonGpsAsset(trip.asset) ? (
-              !period.isSameDay ? (
-                <span className="text-[10px] text-amber-900 font-black bg-amber-100 border border-amber-300 px-2 py-0.5 rounded shrink-0">
-                  Кругорейс ({period.badgeText})
-                </span>
-              ) : (
-                <span className="text-[10px] text-slate-500 font-medium bg-slate-100 px-2 py-0.5 rounded shrink-0">
-                  1 день
-                </span>
-              )
-            ) : null}
+            <div className="flex items-center gap-2 shrink-0">
+              {trip.approver?.name && (
+                <button
+                  type="button"
+                  onClick={() => setShowReviewerModal(true)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-bold transition-colors cursor-pointer shrink-0"
+                  title="Нажмите, чтобы посмотреть подробности ревью"
+                >
+                  <span className="text-indigo-600">✓</span>
+                  <span>Ревью: {trip.approver.name.split(' ')[0]}</span>
+                  {approvedAtText && (
+                    <span className="text-indigo-400 font-medium hidden sm:inline">
+                      · {approvedAtText}
+                    </span>
+                  )}
+                </button>
+              )}
+              {isWialonGpsAsset(trip.asset) ? (
+                !period.isSameDay ? (
+                  <span className="text-[10px] text-amber-900 font-black bg-amber-100 border border-amber-300 px-2 py-0.5 rounded shrink-0">
+                    Кругорейс ({period.badgeText})
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-slate-500 font-medium bg-slate-100 px-2 py-0.5 rounded shrink-0">
+                    1 день
+                  </span>
+                )
+              ) : null}
+            </div>
           </div>
 
           {/* Предупреждения Wialon / ГСМ */}
@@ -767,6 +811,10 @@ export function TripCard({
           onApply={() => handleApplyWialon(trip.id, wialonAudit)}
           onClose={() => setShowWialonModal(false)}
         />
+      )}
+
+      {showReviewerModal && trip.approver?.name && (
+        <TripReviewerModal trip={trip} onClose={() => setShowReviewerModal(false)} />
       )}
     </div>
   );

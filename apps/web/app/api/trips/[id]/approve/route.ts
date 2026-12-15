@@ -178,7 +178,11 @@ export const POST = createWebApiHandler<undefined, Record<string, string>, { id:
     }
 
     const { error: tripError } = await (supabase.from('trips') as any)
-      .update({ lifecycle_status: 'approved' })
+      .update({
+        lifecycle_status: 'approved',
+        approved_by: adminId,
+        approved_at: new Date().toISOString(),
+      })
       .eq('id', id)
       .eq('organization_id', auth.organizationId);
 

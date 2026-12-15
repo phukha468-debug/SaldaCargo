@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireRole } from '@/lib/auth/server';
+import { clearTripCashNotSurrenderedTag, invalidateWalletsCache } from '@saldacargo/domain-service';
 import { NextResponse } from 'next/server';
 
 const CASH_COLLECT_CAT = '72f677d4-84af-4d0d-a845-a1b63c7ae607';
@@ -227,6 +228,7 @@ export async function PATCH(request: Request) {
               description: `${h.description || ''} [Сдано в кассу ${nowStr}]`,
             })
             .eq('id', h.id);
+          await clearTripCashNotSurrenderedTag(supabase, h.trip_id, auth.organizationId);
           remainingToSettle -= hAmt;
         } else {
           const rest = hAmt - remainingToSettle;
@@ -256,6 +258,8 @@ export async function PATCH(request: Request) {
           remainingToSettle = 0;
         }
       }
+
+      invalidateWalletsCache(auth.organizationId);
 
       return NextResponse.json({
         ok: true,
@@ -303,6 +307,7 @@ export async function PATCH(request: Request) {
             holdTx.description + ` [Сдано в кассу ${new Date().toLocaleDateString('ru-RU')}]`,
         })
         .eq('id', holdTx.id);
+      await clearTripCashNotSurrenderedTag(supabase, holdTx.trip_id, auth.organizationId);
     } else {
       // Частичная сдача: уменьшаем сумму остатка holdTx
       const remaining = fullAmount - collectAmount;
@@ -331,6 +336,8 @@ export async function PATCH(request: Request) {
         transaction_date: new Date().toISOString(),
       });
     }
+
+    invalidateWalletsCache(auth.organizationId);
 
     return NextResponse.json({
       ok: true,

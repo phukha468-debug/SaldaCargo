@@ -6,6 +6,7 @@ const BANK_ID = '10000000-0000-0000-0000-000000000001';
 const CASH_ID = '10000000-0000-0000-0000-000000000002';
 const FUEL_CARD_ID = '10000000-0000-0000-0000-000000000004';
 const GARAGE_ID = '10000000-0000-0000-0000-000000000005';
+const CASH_COLLECT_CAT = '72f677d4-84af-4d0d-a845-a1b63c7ae607';
 
 const WALLET_META: Record<string, { id: string; name: string }> = {
   bank: { id: BANK_ID, name: 'Расчётный счёт' },
@@ -111,16 +112,22 @@ export async function GET(request: Request) {
   const txSelect =
     'id, amount, created_at, description, category:transaction_categories(name), counterparty:counterparties(name), related_user:users!transactions_related_user_id_fkey(name)';
 
+  let txInQuery = buildTxQuery(
+    (supabase.from('transactions') as any)
+      .select(txSelect)
+      .eq('to_wallet_id', meta.id)
+      .eq('lifecycle_status', 'approved')
+      .eq('settlement_status', 'completed')
+      .order('created_at', { ascending: false })
+      .limit(300),
+  );
+  // Для сейфа инкассации уже загружены из cash_collections — исключаем дубль из transactions
+  if (wallet === 'cash') {
+    txInQuery = txInQuery.neq('category_id', CASH_COLLECT_CAT);
+  }
+
   const [{ data: txIn }, { data: txOut }] = await Promise.all([
-    buildTxQuery(
-      (supabase.from('transactions') as any)
-        .select(txSelect)
-        .eq('to_wallet_id', meta.id)
-        .eq('lifecycle_status', 'approved')
-        .eq('settlement_status', 'completed')
-        .order('created_at', { ascending: false })
-        .limit(300),
-    ),
+    txInQuery,
     buildTxQuery(
       (supabase.from('transactions') as any)
         .select(txSelect)

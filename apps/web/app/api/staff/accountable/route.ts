@@ -2,7 +2,8 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getVerifiedWebSession, getVerifiedWebUserId } from '@/lib/auth';
 import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
-import { invalidateWalletsCache } from '@saldacargo/domain-service';
+import { clearTripCashNotSurrenderedTag, invalidateWalletsCache } from '@saldacargo/domain-service';
+import { invalidateDailyBalanceCache } from '@/app/api/finance/daily-balance/route';
 import { NextResponse } from 'next/server';
 
 const CASH_METHODS = ['cash'];
@@ -237,6 +238,11 @@ export async function POST(request: Request) {
             description: `${holdTx.description} [Сдано в кассу ${new Date().toLocaleDateString('ru-RU')}]`,
           })
           .eq('id', holdTx.id);
+        await clearTripCashNotSurrenderedTag(
+          supabase,
+          holdTx.trip_id,
+          holdTx.organization_id || orgId,
+        );
       } else {
         // Частичная сдача
         const remaining = fullAmount - collectAmount;
@@ -265,6 +271,9 @@ export async function POST(request: Request) {
           transaction_date: new Date().toISOString(),
         });
       }
+
+      invalidateWalletsCache(holdTx.organization_id || orgId);
+      invalidateDailyBalanceCache();
 
       return NextResponse.json({
         ok: true,

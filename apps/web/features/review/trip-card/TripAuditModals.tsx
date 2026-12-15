@@ -244,3 +244,94 @@ export function TripWialonAuditModal({
     </div>
   );
 }
+
+export function formatApprovedAt(iso?: string | null): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat('ru-RU', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}
+
+export function getReviewerInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const first = parts[0] ?? '';
+  const second = parts[1];
+  if (second) {
+    return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();
+  }
+  return first.slice(0, 2).toUpperCase();
+}
+
+export function TripReviewerModal({ trip, onClose }: { trip: TripForReview; onClose: () => void }) {
+  const approverName = trip.approver?.name ?? 'Не указан';
+  const approvedAtText = formatApprovedAt(trip.approved_at);
+  const vehicleLabel =
+    trip.asset?.reg_number === 'БЕЗ АВТО'
+      ? 'ПРР (без авто)'
+      : `${trip.asset?.short_name ?? ''} ${trip.asset?.reg_number ?? ''}`.trim();
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClose();
+      }}
+    >
+      <div
+        className="bg-white rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden border border-slate-200"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-4 py-3 bg-indigo-600 text-white flex items-center justify-between">
+          <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider">
+            <span className="text-indigo-200">✓</span>
+            <span>Ревью рейса #{trip.trip_number}</span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-6 h-6 rounded-lg text-indigo-200 hover:text-white hover:bg-indigo-500/60 flex items-center justify-center text-xs font-bold cursor-pointer transition-colors"
+            aria-label="Закрыть"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="p-4 space-y-2.5 text-xs">
+          <div className="flex items-center justify-between gap-3 py-1.5 border-b border-slate-100">
+            <span className="text-slate-400 font-medium shrink-0">Подтвердил менеджер</span>
+            <span className="font-black text-slate-900 text-sm text-right">{approverName}</span>
+          </div>
+          <div className="flex items-center justify-between gap-3 py-1.5 border-b border-slate-100">
+            <span className="text-slate-400 font-medium shrink-0">Дата и время ревью</span>
+            <span className="font-semibold text-slate-700 text-right">
+              {approvedAtText ?? 'Не зафиксировано'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-3 py-1.5">
+            <span className="text-slate-400 font-medium shrink-0">Автомобиль и водитель</span>
+            <span className="font-semibold text-slate-700 text-right">
+              {vehicleLabel} · {trip.driver.name.split(' ')[0]}
+            </span>
+          </div>
+        </div>
+
+        <div className="px-4 pb-4 flex justify-end">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors cursor-pointer"
+          >
+            Закрыть
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -175,11 +175,13 @@ export async function syncTripFinancials(
     .maybeSingle();
 
   const { data: existingHoldTx } = await (supabase.from('transactions') as any)
-    .select('id')
+    .select('id, settlement_status')
     .eq('organization_id', orgId)
     .eq('trip_id', tripId)
     .eq('category_id', CASH_COLLECT_CAT)
     .maybeSingle();
+
+  const isHoldAlreadyCollected = existingHoldTx?.settlement_status === 'completed';
 
   const tripDate = trip.started_at || trip.created_at || new Date().toISOString();
   let accountableWalletId: string | null = null;
@@ -217,21 +219,24 @@ export async function syncTripFinancials(
       const holdDescription = `[CARRYOVER] Рейс №${trip.trip_number} · Наличные на руках (не сданы в кассу)`;
 
       if (existingHoldTx) {
-        await (supabase.from('transactions') as any)
-          .update({
-            amount: netCashHold.toFixed(2),
-            direction: 'transfer',
-            category_id: CASH_COLLECT_CAT,
-            from_wallet_id: userWallet?.id ?? null,
-            to_wallet_id: CASH_ID,
-            related_user_id: responsibleUserId,
-            description: holdDescription,
-            lifecycle_status: 'approved',
-            settlement_status: 'pending',
-            transaction_date: tripDate,
-          })
-          .eq('id', existingHoldTx.id)
-          .eq('organization_id', orgId);
+        // Если подотчёт уже инкассирован в кассу (cash_collections), не откатываем его обратно в pending
+        if (!isHoldAlreadyCollected) {
+          await (supabase.from('transactions') as any)
+            .update({
+              amount: netCashHold.toFixed(2),
+              direction: 'transfer',
+              category_id: CASH_COLLECT_CAT,
+              from_wallet_id: userWallet?.id ?? null,
+              to_wallet_id: CASH_ID,
+              related_user_id: responsibleUserId,
+              description: holdDescription,
+              lifecycle_status: 'approved',
+              settlement_status: 'pending',
+              transaction_date: tripDate,
+            })
+            .eq('id', existingHoldTx.id)
+            .eq('organization_id', orgId);
+        }
       } else {
         await (supabase.from('transactions') as any).insert({
           organization_id: orgId,
@@ -251,8 +256,16 @@ export async function syncTripFinancials(
           idempotency_key: holdIdempotency,
         });
       }
+    } else if (isHoldAlreadyCollected) {
+      // Деньги уже сданы в кассу через инкассацию подотчёта (cash_collections) — не создаём дубль TRIP_REVENUE в сейф
+      if (existingCashTx) {
+        await (supabase.from('transactions') as any)
+          .delete()
+          .eq('id', existingCashTx.id)
+          .eq('organization_id', orgId);
+      }
     } else {
-      // Наличные сданы: удаляем подотчёт рейса, если он был
+      // Наличные сданы: удаляем незакрытый подотчёт рейса, если он был
       if (existingHoldTx) {
         await (supabase.from('transactions') as any)
           .delete()
@@ -696,4 +709,61 @@ export async function syncTripFinancials(
         .eq('organization_id', orgId);
     }
   }
+}
+
+/**
+ * Снимает маркеры непогашенного подотчёта ([CASH_NOT_SURRENDERED], [CARRYOVER], и т.д.)
+ * с рейса после того, как его наличный подотчёт полностью инкассирован в кассу.
+ */
+export async function clearTripCashNotSurrenderedTag(
+  supabase: any,
+  tripId: string | null | undefined,
+  organizationId?: string,
+): Promise<void> {
+  if (!tripId) return;
+
+  let query = (supabase.from('trips') as any)
+    .select('id, admin_note, driver_note')
+    .eq('id', tripId);
+
+  if (organizationId) {
+    query = query.eq('organization_id', organizationId);
+  }
+
+  const { data: tripRow } = await query.maybeSingle();
+  if (!tripRow) return;
+
+  const cleanAdminNote = (tripRow.admin_note ?? '')
+    .replace(/\[CASH_NOT_SURRENDERED\]/g, '')
+    .replace(/\n{2,}/g, '\n')
+    .trim();
+
+  const cleanDriverNote = (tripRow.driver_note ?? '')
+    .replace(/\[НЕ СДАНО В КАССУ:[^\]]+\]/g, '')
+    .replace(/\[ПЕРЕНОС НАЛИЧНЫХ[^\]]*\]/g, '')
+    .replace(/\[CARRYOVER[^\]]*\]/g, '')
+    .replace(/\[CASH_NOT_COLLECTED\]/g, '')
+    .replace(/\n{2,}/g, '\n')
+    .trim();
+
+  const nextAdmin = cleanAdminNote || null;
+  const nextDriver = cleanDriverNote || null;
+
+  if (nextAdmin === (tripRow.admin_note ?? null) && nextDriver === (tripRow.driver_note ?? null)) {
+    return;
+  }
+
+  let updateQuery = (supabase.from('trips') as any)
+    .update({
+      admin_note: nextAdmin,
+      driver_note: nextDriver,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', tripId);
+
+  if (organizationId) {
+    updateQuery = updateQuery.eq('organization_id', organizationId);
+  }
+
+  await updateQuery;
 }
