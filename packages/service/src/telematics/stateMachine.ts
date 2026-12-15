@@ -42,6 +42,8 @@ export interface ActiveTripContext {
   hasUnloaded: boolean;
   transitAllowed: boolean;
   visitedPresetGeofenceIds: readonly string[];
+  /** Рейс открыт заранее по плановой дате погрузки (ещё до физического выезда из базы по GPS) */
+  scheduledBeforeDeparture?: boolean;
 }
 
 export interface GeocodedCandidateStop {
@@ -424,6 +426,31 @@ export function evaluateVehicleTelemetry(input: StateMachineInput): StateMachine
   // Вычисляем пробег текущего рейса
   const odoMileageKm = Math.max(0, input.calibratedOdometerKm - activeTrip.startOdometerKm);
   const effectiveTripKm = Math.max(odoMileageKm, input.trackDistanceKm ?? 0);
+
+  // Защита для рейсов, открытых по плановой дате погрузки (auto_start_on_planned_at),
+  // пока машина ещё физически не покидала базу (состояние AT_BASE, нет пробега и внешних точек)
+  if (
+    activeTrip.scheduledBeforeDeparture &&
+    prevState.state === 'AT_BASE' &&
+    effectiveTripKm < thresholds.min_trip_distance_km &&
+    recordedKeys.size === 0 &&
+    newlyRecordedExternalStops === 0 &&
+    !activeTrip.departureDirection &&
+    !activeTrip.hasDepartedWest
+  ) {
+    nextState.state = 'AT_BASE';
+    nextState.baseConfirmSinceIso = null;
+    nextState.transitEnteredAtIso = null;
+    diagnostics.push({
+      decision: 'ignored_gps_noise',
+      reasonCode: 'AWAITING_SCHEDULED_DEPARTURE',
+      reasonText: 'Рейс открыт по плановой дате погрузки, ожидание физического выезда из базы',
+      stateBefore: prevState.state,
+      stateAfter: 'AT_BASE',
+      telemetrySnapshot: baseSnapshot,
+    });
+    return { nextState, commands, diagnostics };
+  }
 
   // Проверка условий транзита (например, ночёвка на базе после погрузки на Шайтанке)
   const hasDepartedWest =

@@ -1,6 +1,7 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useMemo, useState } from 'react';
 import { getWeekDates } from '@saldacargo/shared';
@@ -332,14 +333,23 @@ function TripsContent() {
           Ревью · {section === 'auto' ? 'Авто' : 'Гараж'}
         </h1>
         {section === 'auto' && (
-          <button
-            type="button"
-            onClick={() => setShowPrrModal(true)}
-            className="bg-amber-500 hover:bg-amber-600 active:scale-95 text-white text-xs font-black px-3.5 py-2 rounded-xl uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all"
-          >
-            <span className="text-sm">👷</span>
-            <span>+ ПРР без авто</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <Link
+              href="/admin/dispatch?create=1"
+              className="bg-orange-600 hover:bg-orange-700 active:scale-95 text-white text-xs font-black px-3 py-2 rounded-xl uppercase tracking-wider flex items-center gap-1 shadow-sm transition-all"
+            >
+              <span>⚡</span>
+              <span>+ Заявка</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => setShowPrrModal(true)}
+              className="bg-amber-500 hover:bg-amber-600 active:scale-95 text-white text-xs font-black px-3 py-2 rounded-xl uppercase tracking-wider flex items-center gap-1 shadow-sm transition-all"
+            >
+              <span className="text-sm">👷</span>
+              <span>+ ПРР</span>
+            </button>
+          </div>
         )}
       </header>
 

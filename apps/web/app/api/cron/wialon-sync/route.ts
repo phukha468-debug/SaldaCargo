@@ -5,7 +5,9 @@ import {
   WialonTelematicsProvider,
   getIntegrationConfig,
   getOrganizationContext,
+  processScheduledAutoStartOrders,
   syncOrganizationTelematics,
+  type ScheduledAutoStartReport,
   type WialonIntegrationCredentials,
 } from '@saldacargo/domain-service';
 import {
@@ -38,6 +40,7 @@ async function runForOrganization(
   organizationId: string;
   slug: string;
   result?: unknown;
+  scheduledAutoStart?: ScheduledAutoStartReport;
   skipped?: string;
   error?: string;
 }> {
@@ -49,13 +52,26 @@ async function runForOrganization(
     return { organizationId: orgId, slug, skipped: 'module_disabled' };
   }
 
+  let scheduledAutoStart: ScheduledAutoStartReport | undefined;
+  if (!viewOnly) {
+    try {
+      scheduledAutoStart = await processScheduledAutoStartOrders(supabase, orgId);
+    } catch (autoErr) {
+      logger.error(
+        'Scheduled order auto-start failed for organization',
+        { organizationId: orgId },
+        autoErr,
+      );
+    }
+  }
+
   const wialon = await getIntegrationConfig<WialonIntegrationCredentials>(
     supabase,
     orgId,
     'wialon',
   );
   if (!wialon.isEnabled || !wialon.credentials.token) {
-    return { organizationId: orgId, slug, skipped: 'integration_disabled' };
+    return { organizationId: orgId, slug, scheduledAutoStart, skipped: 'integration_disabled' };
   }
 
   const host =
@@ -74,7 +90,7 @@ async function runForOrganization(
   }
 
   if (!orgCtx.settings.telematics.autopilot_enabled && source === 'cron') {
-    return { organizationId: orgId, slug, skipped: 'autopilot_disabled' };
+    return { organizationId: orgId, slug, scheduledAutoStart, skipped: 'autopilot_disabled' };
   }
 
   const report = await syncOrganizationTelematics({
@@ -87,7 +103,7 @@ async function runForOrganization(
     concurrency: 3,
   });
 
-  return { organizationId: orgId, slug, result: report };
+  return { organizationId: orgId, slug, scheduledAutoStart, result: report };
 }
 
 export async function GET(req: Request) {

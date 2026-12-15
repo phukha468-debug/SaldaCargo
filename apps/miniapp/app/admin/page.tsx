@@ -36,6 +36,15 @@ export default function AdminDashboard() {
     staleTime: 300000,
   });
 
+  const { data: orgContext } = useQuery<{ enabled_modules?: string[] }>({
+    queryKey: ['organization-context'],
+    queryFn: () => fetch('/api/organization/context').then((r) => (r.ok ? r.json() : {})),
+    staleTime: 300000,
+  });
+
+  const hasTransportModule =
+    !orgContext?.enabled_modules || orgContext.enabled_modules.includes('transport');
+
   const { data: summary, isLoading: summaryLoading } = useQuery<any>({
     queryKey: ['admin-summary'],
     queryFn: () => fetch('/api/admin/summary').then((r) => r.json()),
@@ -97,6 +106,33 @@ export default function AdminDashboard() {
           Выйти
         </button>
       </header>
+
+      {/* Быстрое создание заявки и назначение водителя (Dense 1-Line) */}
+      {hasTransportModule && (
+        <div className="flex items-stretch gap-2">
+          <Link
+            href="/admin/dispatch?create=1"
+            className="flex-1 flex items-center justify-between gap-2 bg-orange-600 hover:bg-orange-700 active:scale-[0.99] text-white rounded-2xl px-4 py-3 shadow-xs transition-all min-w-0"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-base leading-none shrink-0">⚡</span>
+              <span className="text-xs font-black uppercase tracking-wide truncate">
+                + Создать заявку
+              </span>
+            </div>
+            <span className="text-[10px] font-bold bg-white/20 px-2 py-0.5 rounded-lg shrink-0">
+              1 тап
+            </span>
+          </Link>
+
+          <Link
+            href="/admin/dispatch"
+            className="flex items-center justify-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 active:scale-[0.99] text-white rounded-2xl px-3.5 py-3 shadow-xs transition-all shrink-0"
+          >
+            <span className="text-xs font-black uppercase tracking-wide">📋 Заявки</span>
+          </Link>
+        </div>
+      )}
 
       {/* Быстрая отправка документов на пропуск */}
       <Link

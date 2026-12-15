@@ -258,6 +258,7 @@ async function loadActiveTripContext(
     hasUnloaded: Boolean(payload.has_unloaded),
     transitAllowed: Boolean(payload.transit_allowed),
     visitedPresetGeofenceIds: visitedPresets,
+    scheduledBeforeDeparture: Boolean(payload.scheduled_autostart),
   };
 }
 

@@ -800,6 +800,9 @@ export type Database = {
           bik: string | null;
           bank_account: string | null;
           corr_account: string | null;
+          is_quick_pinned: boolean;
+          organization_id: string;
+          quick_pin_order: number;
         };
         Insert: {
           client_role?: 'owner' | 'forwarder';
@@ -810,12 +813,15 @@ export type Database = {
           is_active?: boolean | null;
           is_delivery_zone_client?: boolean;
           is_legal_entity?: boolean;
+          is_quick_pinned?: boolean;
           is_regular?: boolean;
           min_delivery_base?: number | null;
           name: string;
           notes?: string | null;
+          organization_id?: string;
           payable_amount?: number;
           phone?: string | null;
+          quick_pin_order?: number;
           type?: Database['public']['Enums']['counterparty_type'];
           updated_at?: string | null;
           inn?: string | null;
@@ -839,12 +845,15 @@ export type Database = {
           is_active?: boolean | null;
           is_delivery_zone_client?: boolean;
           is_legal_entity?: boolean;
+          is_quick_pinned?: boolean;
           is_regular?: boolean;
           min_delivery_base?: number | null;
           name?: string;
           notes?: string | null;
+          organization_id?: string;
           payable_amount?: number;
           phone?: string | null;
+          quick_pin_order?: number;
           type?: Database['public']['Enums']['counterparty_type'];
           updated_at?: string | null;
           inn?: string | null;
@@ -1605,6 +1614,350 @@ export type Database = {
             columns: ['created_by'];
             isOneToOne: false;
             referencedRelation: 'users';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      loading_points_directory: {
+        Row: {
+          contact_fio: string | null;
+          contact_phone: string | null;
+          contact_position: string | null;
+          created_at: string | null;
+          gar_guid: string | null;
+          id: string;
+          inn: string | null;
+          kpp: string | null;
+          name: string;
+          notes: string | null;
+          ogrn: string | null;
+          organization_id: string;
+          structured_address: Json;
+          updated_at: string | null;
+        };
+        Insert: {
+          contact_fio?: string | null;
+          contact_phone?: string | null;
+          contact_position?: string | null;
+          created_at?: string | null;
+          gar_guid?: string | null;
+          id?: string;
+          inn?: string | null;
+          kpp?: string | null;
+          name: string;
+          notes?: string | null;
+          ogrn?: string | null;
+          organization_id: string;
+          structured_address?: Json;
+          updated_at?: string | null;
+        };
+        Update: {
+          contact_fio?: string | null;
+          contact_phone?: string | null;
+          contact_position?: string | null;
+          created_at?: string | null;
+          gar_guid?: string | null;
+          id?: string;
+          inn?: string | null;
+          kpp?: string | null;
+          name?: string;
+          notes?: string | null;
+          ogrn?: string | null;
+          organization_id?: string;
+          structured_address?: Json;
+          updated_at?: string | null;
+        };
+        Relationships: [];
+      };
+      order_presets: {
+        Row: {
+          carrier_settings: Json;
+          client_counterparty_id: string | null;
+          created_at: string | null;
+          default_loading_point_id: string | null;
+          emchd_signer: Json;
+          forwarder_counterparty_id: string | null;
+          id: string;
+          is_active: boolean | null;
+          organization_id: string;
+          title: string;
+          updated_at: string | null;
+        };
+        Insert: {
+          carrier_settings?: Json;
+          client_counterparty_id?: string | null;
+          created_at?: string | null;
+          default_loading_point_id?: string | null;
+          emchd_signer?: Json;
+          forwarder_counterparty_id?: string | null;
+          id?: string;
+          is_active?: boolean | null;
+          organization_id: string;
+          title: string;
+          updated_at?: string | null;
+        };
+        Update: {
+          carrier_settings?: Json;
+          client_counterparty_id?: string | null;
+          created_at?: string | null;
+          default_loading_point_id?: string | null;
+          emchd_signer?: Json;
+          forwarder_counterparty_id?: string | null;
+          id?: string;
+          is_active?: boolean | null;
+          organization_id?: string;
+          title?: string;
+          updated_at?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'order_presets_client_counterparty_id_fkey';
+            columns: ['client_counterparty_id'];
+            isOneToOne: false;
+            referencedRelation: 'counterparties';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'order_presets_forwarder_counterparty_id_fkey';
+            columns: ['forwarder_counterparty_id'];
+            isOneToOne: false;
+            referencedRelation: 'counterparties';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'order_presets_default_loading_point_id_fkey';
+            columns: ['default_loading_point_id'];
+            isOneToOne: false;
+            referencedRelation: 'loading_points_directory';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      orders: {
+        Row: {
+          active_trip_id: string | null;
+          actual_loading_arrival_at: string | null;
+          actual_loading_departure_at: string | null;
+          assigned_driver_id: string | null;
+          assigned_vehicle_id: string | null;
+          auto_start_on_planned_at: boolean;
+          base_doc_date: string | null;
+          base_doc_name: string | null;
+          base_doc_number: string | null;
+          cancelled_reason: string | null;
+          cargo_condition: string | null;
+          cargo_declared_value: number | null;
+          cargo_name: string;
+          client_id: string | null;
+          consignee_id: string | null;
+          created_at: string | null;
+          dimensions_text: string | null;
+          forwarder_id: string | null;
+          id: string;
+          idempotency_key: string | null;
+          internal_order_number: string | null;
+          loading_address_json: Json;
+          loading_contact_fio: string | null;
+          loading_contact_phone: string | null;
+          loading_contact_position: string | null;
+          loading_org_inn: string | null;
+          loading_org_kpp: string | null;
+          loading_org_name: string | null;
+          loading_point_id: string | null;
+          order_number: number;
+          organization_id: string;
+          package_code: string | null;
+          packaging_type: string | null;
+          payment_terms: string | null;
+          places_count: number | null;
+          planned_delivery_at: string | null;
+          planned_loading_at: string | null;
+          preset_id: string | null;
+          prevent_salda_auto_finish: boolean | null;
+          price_without_vat: number | null;
+          raw_parser_payload: Json | null;
+          routes_json: Json | null;
+          salda_transit_count: number | null;
+          shipper_id: string | null;
+          source_type: string;
+          status: string;
+          unloading_address_json: Json;
+          updated_at: string | null;
+          vat_rate: string | null;
+          waybill_number: string | null;
+          weight_gross_kg: number | null;
+          weight_net_kg: number | null;
+        };
+        Insert: {
+          active_trip_id?: string | null;
+          actual_loading_arrival_at?: string | null;
+          actual_loading_departure_at?: string | null;
+          assigned_driver_id?: string | null;
+          assigned_vehicle_id?: string | null;
+          auto_start_on_planned_at?: boolean;
+          base_doc_date?: string | null;
+          base_doc_name?: string | null;
+          base_doc_number?: string | null;
+          cancelled_reason?: string | null;
+          cargo_condition?: string | null;
+          cargo_declared_value?: number | null;
+          cargo_name?: string;
+          client_id?: string | null;
+          consignee_id?: string | null;
+          created_at?: string | null;
+          dimensions_text?: string | null;
+          forwarder_id?: string | null;
+          id?: string;
+          idempotency_key?: string | null;
+          internal_order_number?: string | null;
+          loading_address_json?: Json;
+          loading_contact_fio?: string | null;
+          loading_contact_phone?: string | null;
+          loading_contact_position?: string | null;
+          loading_org_inn?: string | null;
+          loading_org_kpp?: string | null;
+          loading_org_name?: string | null;
+          loading_point_id?: string | null;
+          order_number?: number;
+          organization_id: string;
+          package_code?: string | null;
+          packaging_type?: string | null;
+          payment_terms?: string | null;
+          places_count?: number | null;
+          planned_delivery_at?: string | null;
+          planned_loading_at?: string | null;
+          preset_id?: string | null;
+          prevent_salda_auto_finish?: boolean | null;
+          price_without_vat?: number | null;
+          raw_parser_payload?: Json | null;
+          routes_json?: Json | null;
+          salda_transit_count?: number | null;
+          shipper_id?: string | null;
+          source_type?: string;
+          status?: string;
+          unloading_address_json?: Json;
+          updated_at?: string | null;
+          vat_rate?: string | null;
+          waybill_number?: string | null;
+          weight_gross_kg?: number | null;
+          weight_net_kg?: number | null;
+        };
+        Update: {
+          active_trip_id?: string | null;
+          actual_loading_arrival_at?: string | null;
+          actual_loading_departure_at?: string | null;
+          assigned_driver_id?: string | null;
+          assigned_vehicle_id?: string | null;
+          auto_start_on_planned_at?: boolean;
+          base_doc_date?: string | null;
+          base_doc_name?: string | null;
+          base_doc_number?: string | null;
+          cancelled_reason?: string | null;
+          cargo_condition?: string | null;
+          cargo_declared_value?: number | null;
+          cargo_name?: string;
+          client_id?: string | null;
+          consignee_id?: string | null;
+          created_at?: string | null;
+          dimensions_text?: string | null;
+          forwarder_id?: string | null;
+          id?: string;
+          idempotency_key?: string | null;
+          internal_order_number?: string | null;
+          loading_address_json?: Json;
+          loading_contact_fio?: string | null;
+          loading_contact_phone?: string | null;
+          loading_contact_position?: string | null;
+          loading_org_inn?: string | null;
+          loading_org_kpp?: string | null;
+          loading_org_name?: string | null;
+          loading_point_id?: string | null;
+          order_number?: number;
+          organization_id?: string;
+          package_code?: string | null;
+          packaging_type?: string | null;
+          payment_terms?: string | null;
+          places_count?: number | null;
+          planned_delivery_at?: string | null;
+          planned_loading_at?: string | null;
+          preset_id?: string | null;
+          prevent_salda_auto_finish?: boolean | null;
+          price_without_vat?: number | null;
+          raw_parser_payload?: Json | null;
+          routes_json?: Json | null;
+          salda_transit_count?: number | null;
+          shipper_id?: string | null;
+          source_type?: string;
+          status?: string;
+          unloading_address_json?: Json;
+          updated_at?: string | null;
+          vat_rate?: string | null;
+          waybill_number?: string | null;
+          weight_gross_kg?: number | null;
+          weight_net_kg?: number | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'orders_client_id_fkey';
+            columns: ['client_id'];
+            isOneToOne: false;
+            referencedRelation: 'counterparties';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'orders_forwarder_id_fkey';
+            columns: ['forwarder_id'];
+            isOneToOne: false;
+            referencedRelation: 'counterparties';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'orders_shipper_id_fkey';
+            columns: ['shipper_id'];
+            isOneToOne: false;
+            referencedRelation: 'counterparties';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'orders_consignee_id_fkey';
+            columns: ['consignee_id'];
+            isOneToOne: false;
+            referencedRelation: 'counterparties';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'orders_assigned_vehicle_id_fkey';
+            columns: ['assigned_vehicle_id'];
+            isOneToOne: false;
+            referencedRelation: 'assets';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'orders_assigned_driver_id_fkey';
+            columns: ['assigned_driver_id'];
+            isOneToOne: false;
+            referencedRelation: 'users';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'orders_active_trip_id_fkey';
+            columns: ['active_trip_id'];
+            isOneToOne: false;
+            referencedRelation: 'trips';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'orders_preset_id_fkey';
+            columns: ['preset_id'];
+            isOneToOne: false;
+            referencedRelation: 'order_presets';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'orders_loading_point_id_fkey';
+            columns: ['loading_point_id'];
+            isOneToOne: false;
+            referencedRelation: 'loading_points_directory';
             referencedColumns: ['id'];
           },
         ];
