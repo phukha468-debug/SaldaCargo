@@ -141,11 +141,11 @@ export function QuickOrderAssignSheet({
           )}
 
           {/* Водитель + автоподставленная машина */}
-          <div className="bg-zinc-50 border border-zinc-200 rounded-2xl p-2.5 space-y-2">
+          <div className="bg-zinc-50 border border-zinc-200 rounded-2xl p-3 space-y-2.5">
             <select
               value={driverId}
               onChange={(e) => handleDriverChange(e.target.value)}
-              className="w-full bg-white border border-zinc-200 rounded-xl px-2.5 py-2 text-xs font-bold text-zinc-900"
+              className="w-full bg-white border border-zinc-200 rounded-xl px-3.5 py-3.5 text-sm font-black text-zinc-900"
             >
               <option value="">👤 Без водителя (в лист ожидания)</option>
               {bootstrap.drivers.map((d) => (
@@ -158,14 +158,14 @@ export function QuickOrderAssignSheet({
 
             {driverId && !manualVehicleOpen && selectedVehicle && (
               <div className="flex items-center justify-between gap-2 px-1">
-                <span className="text-xs font-bold text-zinc-600 truncate">
+                <span className="text-sm font-bold text-zinc-700 truncate">
                   Авто: {selectedVehicle.has_gps ? '📡 ' : ''}
                   {selectedVehicle.short_name} · {selectedVehicle.reg_number}
                 </span>
                 <button
                   type="button"
                   onClick={() => setManualVehicleOpen(true)}
-                  className="text-xs font-bold text-orange-600 shrink-0"
+                  className="text-sm font-black text-orange-600 shrink-0"
                 >
                   сменить
                 </button>
@@ -179,7 +179,7 @@ export function QuickOrderAssignSheet({
                   setVehicleId(e.target.value);
                   setManualVehicleOpen(false);
                 }}
-                className="w-full bg-white border border-zinc-200 rounded-xl px-2.5 py-2 text-xs font-bold text-zinc-900"
+                className="w-full bg-white border border-zinc-200 rounded-xl px-3.5 py-3.5 text-sm font-black text-zinc-900"
               >
                 <option value="">🚚 Выберите автомобиль</option>
                 {bootstrap.vehicles.map((v) => (
@@ -192,24 +192,26 @@ export function QuickOrderAssignSheet({
             )}
           </div>
 
-          {/* Ставка + Дата погрузки в 1 строку */}
-          <div className="grid grid-cols-[120px_1fr] gap-2">
+          {/* Крупные блоки: Сумма + Дата погрузки */}
+          <div className="grid grid-cols-2 gap-2">
             <div className="relative">
               <input
                 type="text"
                 inputMode="decimal"
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
-                placeholder="Ставка"
-                className="w-full bg-zinc-50 border border-zinc-200 rounded-xl pl-2.5 pr-6 py-2 text-xs font-black font-mono text-zinc-900"
+                placeholder="Сумма"
+                className="w-full bg-zinc-50 border border-zinc-200 rounded-2xl pl-3.5 pr-8 py-3.5 text-lg font-black font-mono text-zinc-900"
               />
-              <span className="absolute right-2.5 top-2 text-xs font-bold text-zinc-400">₽</span>
+              <span className="absolute right-3.5 top-3.5 text-base font-black text-zinc-400">
+                ₽
+              </span>
             </div>
             <input
               type="date"
               value={plannedDate}
               onChange={(e) => setPlannedDate(e.target.value)}
-              className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-2.5 py-2 text-xs font-bold text-zinc-900"
+              className="w-full bg-zinc-50 border border-zinc-200 rounded-2xl px-3 py-3.5 text-sm font-black text-zinc-900"
             />
           </div>
 
@@ -224,7 +226,7 @@ export function QuickOrderAssignSheet({
               type="button"
               disabled={saving}
               onClick={handleSaveAssign}
-              className="flex-1 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-white font-black py-3 rounded-2xl text-xs uppercase tracking-wider"
+              className="flex-1 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-white font-black py-4 rounded-2xl text-sm uppercase tracking-wider"
             >
               {saving ? 'Сохранение...' : 'Сохранить'}
             </button>
@@ -234,7 +236,7 @@ export function QuickOrderAssignSheet({
                 type="button"
                 disabled={saving}
                 onClick={handleStartNow}
-                className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-black px-3.5 py-3 rounded-2xl text-xs uppercase tracking-wider shrink-0"
+                className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-black px-4 py-4 rounded-2xl text-sm uppercase tracking-wider shrink-0"
               >
                 ▶ В рейс
               </button>
