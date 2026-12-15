@@ -39,6 +39,18 @@ function isUniqueViolationError(
   return msg.includes('duplicate key') || msg.includes('unique constraint');
 }
 
+function buildClientSyncFields(order: any, nextCpId: string | null): Record<string, any> {
+  const fields: Record<string, any> = {};
+  if (!nextCpId) return fields;
+  fields.client_id = nextCpId;
+  if (order.client_id && order.client_id !== nextCpId) {
+    if (order.shipper_id === order.client_id) fields.shipper_id = nextCpId;
+    if (order.consignee_id === order.client_id) fields.consignee_id = nextCpId;
+    if (order.loading_org_name) fields.loading_org_name = null;
+  }
+  return fields;
+}
+
 export interface SyncStrictOrdersResult {
   created: number;
   updated: number;
@@ -217,16 +229,18 @@ export async function syncStrictOrdersForTrip(
           },
         };
 
+        const updateFields: Record<string, any> = {
+          ...buildClientSyncFields(match, cpId),
+          status: isAccepted ? 'completed' : 'docs_collection',
+          price_without_vat: Number(to.amount) || match.price_without_vat,
+          assigned_vehicle_id: trip.asset_id || match.assigned_vehicle_id,
+          assigned_driver_id: trip.driver_id || match.assigned_driver_id,
+          raw_parser_payload: updatedPayload,
+          updated_at: new Date().toISOString(),
+        };
+
         const { error: updateErr } = await (supabase.from('orders') as any)
-          .update({
-            client_id: cpId,
-            status: isAccepted ? 'completed' : 'docs_collection',
-            price_without_vat: Number(to.amount) || match.price_without_vat,
-            assigned_vehicle_id: trip.asset_id || match.assigned_vehicle_id,
-            assigned_driver_id: trip.driver_id || match.assigned_driver_id,
-            raw_parser_payload: updatedPayload,
-            updated_at: new Date().toISOString(),
-          })
+          .update(updateFields)
           .eq('id', match.id);
 
         if (!updateErr) {
@@ -304,34 +318,248 @@ export async function syncStrictOrdersForTrip(
       }
     }
 
-    // Если в рейсе удалили trip_order строгого контрагента (или сменили на нестрогого),
-    // автосозданные заявки со ссылкой на несуществующий/отменённый trip_order_id переводим в cancelled
+    // Если в рейсе удалили trip_order строгого контрагента или сменили клиента на нестрогого,
+    // синхронизируем оставшиеся заявки (как с trip_order_id, так и привязанные только по active_trip_id):
+    // обновляем клиента/сумму/ТС/водителя и переводим docs_collection -> completed (или cancelled).
+    const activeTripOrders = ((trip.trip_orders as any[]) || []).filter(
+      (to: any) => to.lifecycle_status !== 'cancelled',
+    );
+    const nonStrictTripOrders = activeTripOrders.filter((to: any) => !validTripOrderIds.has(to.id));
+
     for (const o of existingOrders || []) {
+      if (assignedOrderIds.has(o.id) || o.status === 'cancelled') continue;
+
       const linkedToId = o.raw_parser_payload?.trip_order_id;
-      if (
-        linkedToId &&
-        !validTripOrderIds.has(linkedToId) &&
-        !assignedOrderIds.has(o.id) &&
+      const isEdoAccepted = Boolean(
+        o.raw_parser_payload?.billing_docs?.client_accepted_edo ||
+        o.raw_parser_payload?.billing_docs?.status === 'accepted',
+      );
+
+      if (linkedToId && !validTripOrderIds.has(linkedToId)) {
+        const linkedTo = activeTripOrders.find((to: any) => to.id === linkedToId);
+
+        if (linkedTo) {
+          const nextCpId = linkedTo.counterparty_id
+            ? resolveKnownMasterCounterpartyId(linkedTo.counterparty?.name || '') ||
+              linkedTo.counterparty_id
+            : null;
+          const nextPrice =
+            linkedTo.amount !== null && linkedTo.amount !== undefined && Number(linkedTo.amount) > 0
+              ? Number(linkedTo.amount)
+              : o.price_without_vat;
+          const nextVehicleId = trip.asset_id || o.assigned_vehicle_id;
+          const nextDriverId = trip.driver_id || o.assigned_driver_id;
+          const shouldCompleteFromDocs = o.status === 'docs_collection' && !isEdoAccepted;
+          const hasDataDrift =
+            (nextCpId && o.client_id !== nextCpId) ||
+            (nextPrice !== undefined && Number(o.price_without_vat || 0) !== Number(nextPrice)) ||
+            (nextVehicleId && o.assigned_vehicle_id !== nextVehicleId) ||
+            (nextDriverId && o.assigned_driver_id !== nextDriverId);
+
+          if (shouldCompleteFromDocs || hasDataDrift) {
+            const cleanupUpdate: Record<string, any> = {
+              ...buildClientSyncFields(o, nextCpId),
+              price_without_vat: nextPrice,
+              assigned_vehicle_id: nextVehicleId,
+              assigned_driver_id: nextDriverId,
+              updated_at: new Date().toISOString(),
+            };
+            if (shouldCompleteFromDocs) {
+              cleanupUpdate.status = 'completed';
+            }
+
+            const { error: cleanupErr } = await (supabase.from('orders') as any)
+              .update(cleanupUpdate)
+              .eq('id', o.id);
+            if (!cleanupErr) {
+              if (shouldCompleteFromDocs) {
+                result.cancelled += 1;
+              } else {
+                result.updated += 1;
+              }
+            }
+          }
+        } else if (o.status === 'docs_collection' && !isEdoAccepted) {
+          const { error: cleanupErr } = await (supabase.from('orders') as any)
+            .update({
+              status: 'cancelled',
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', o.id);
+          if (!cleanupErr) {
+            result.cancelled += 1;
+          }
+        }
+      } else if (
+        !linkedToId &&
+        o.active_trip_id === tripId &&
         o.status === 'docs_collection' &&
-        !o.raw_parser_payload?.billing_docs?.client_accepted_edo
+        !isEdoAccepted
       ) {
-        const stillExistsInTrip = ((trip.trip_orders as any[]) || []).some(
-          (to: any) => to.id === linkedToId && to.lifecycle_status !== 'cancelled',
-        );
-        const nextStatus = stillExistsInTrip ? 'completed' : 'cancelled';
-        const { error: cleanupErr } = await (supabase.from('orders') as any)
-          .update({
-            status: nextStatus,
+        // Легаси/автопилотная заявка в docs_collection без trip_order_id, для которой в рейсе
+        // больше нет соответствующего строгого заказа (например, клиента сменили на нестрогого).
+        const fallbackTo =
+          activeTripOrders.length === 1
+            ? activeTripOrders[0]
+            : nonStrictTripOrders.length === 1
+              ? nonStrictTripOrders[0]
+              : nonStrictTripOrders[0] || null;
+
+        if (fallbackTo) {
+          const nextCpId = fallbackTo.counterparty_id
+            ? resolveKnownMasterCounterpartyId(fallbackTo.counterparty?.name || '') ||
+              fallbackTo.counterparty_id
+            : null;
+          const cleanupUpdate: Record<string, any> = {
+            ...buildClientSyncFields(o, nextCpId),
+            status: 'completed',
+            price_without_vat:
+              fallbackTo.amount !== null &&
+              fallbackTo.amount !== undefined &&
+              Number(fallbackTo.amount) > 0
+                ? Number(fallbackTo.amount)
+                : o.price_without_vat,
+            assigned_vehicle_id: trip.asset_id || o.assigned_vehicle_id,
+            assigned_driver_id: trip.driver_id || o.assigned_driver_id,
             updated_at: new Date().toISOString(),
-          })
-          .eq('id', o.id);
-        if (!cleanupErr) {
-          result.cancelled += 1;
+          };
+          if (activeTripOrders.length === 1) {
+            cleanupUpdate.raw_parser_payload = {
+              ...(o.raw_parser_payload || {}),
+              trip_order_id: fallbackTo.id,
+            };
+          }
+
+          const { error: cleanupErr } = await (supabase.from('orders') as any)
+            .update(cleanupUpdate)
+            .eq('id', o.id);
+          if (!cleanupErr) {
+            result.cancelled += 1;
+          }
+        } else if (activeTripOrders.length === 0) {
+          const { error: cleanupErr } = await (supabase.from('orders') as any)
+            .update({
+              status: 'cancelled',
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', o.id);
+          if (!cleanupErr) {
+            result.cancelled += 1;
+          }
         }
       }
     }
   } catch (err: any) {
     console.error('Ошибка в syncStrictOrdersForTrip:', err?.message || err);
+  }
+
+  return result;
+}
+
+/**
+ * Универсальная синхронизация заявок в таблице orders с данными рейса (trips + trip_orders).
+ * Работает для рейсов в ЛЮБОМ статусе (draft, returned, approved):
+ * - Для approved рейсов делегирует в syncStrictOrdersForTrip (полная синхронизация «Сбора документов» и архива).
+ * - Для draft/returned рейсов синхронизирует client_id, сумму, ТС и водителя в существующих связанных заявках.
+ */
+export async function syncOrdersWithTrip(
+  supabase: any,
+  tripId: string,
+  options?: SyncStrictOrdersOptions,
+): Promise<SyncStrictOrdersResult> {
+  const result: SyncStrictOrdersResult = { created: 0, updated: 0, cancelled: 0 };
+
+  try {
+    let tripQuery = (supabase.from('trips') as any)
+      .select(
+        `
+        id, organization_id, lifecycle_status, asset_id, driver_id,
+        trip_orders(
+          id, counterparty_id, amount, lifecycle_status,
+          counterparty:counterparties(id, name)
+        )
+      `,
+      )
+      .eq('id', tripId);
+
+    if (options?.organizationId) {
+      tripQuery = tripQuery.eq('organization_id', options.organizationId);
+    }
+
+    const { data: trip, error: tripErr } = await tripQuery.maybeSingle();
+    if (tripErr || !trip) return result;
+
+    if (trip.lifecycle_status === 'approved') {
+      return syncStrictOrdersForTrip(supabase, tripId, options);
+    }
+
+    if (trip.lifecycle_status === 'cancelled') {
+      return result;
+    }
+
+    const orgId: string | undefined = trip.organization_id || options?.organizationId;
+    const activeTripOrders = ((trip.trip_orders as any[]) || []).filter(
+      (to: any) => to.lifecycle_status !== 'cancelled',
+    );
+
+    let ordersQuery = (supabase.from('orders') as any)
+      .select('*')
+      .eq('active_trip_id', tripId)
+      .neq('status', 'cancelled');
+    if (orgId) {
+      ordersQuery = ordersQuery.eq('organization_id', orgId);
+    }
+
+    const { data: linkedOrders, error: ordersErr } = await ordersQuery;
+    if (ordersErr || !linkedOrders?.length) return result;
+
+    for (const o of linkedOrders) {
+      const linkedToId = o.raw_parser_payload?.trip_order_id;
+      const matchedTo = linkedToId
+        ? activeTripOrders.find((to: any) => to.id === linkedToId)
+        : activeTripOrders.length === 1
+          ? activeTripOrders[0]
+          : activeTripOrders.find((to: any) => to.counterparty_id) || null;
+
+      if (!matchedTo) continue;
+
+      const nextCpId = matchedTo.counterparty_id
+        ? resolveKnownMasterCounterpartyId(matchedTo.counterparty?.name || '') ||
+          matchedTo.counterparty_id
+        : null;
+      const nextPrice =
+        matchedTo.amount !== null && matchedTo.amount !== undefined && Number(matchedTo.amount) > 0
+          ? Number(matchedTo.amount)
+          : o.price_without_vat;
+      const nextVehicleId = trip.asset_id || o.assigned_vehicle_id;
+      const nextDriverId = trip.driver_id || o.assigned_driver_id;
+
+      const hasChange =
+        (nextCpId && o.client_id !== nextCpId) ||
+        (nextPrice !== undefined && Number(o.price_without_vat || 0) !== Number(nextPrice)) ||
+        (nextVehicleId && o.assigned_vehicle_id !== nextVehicleId) ||
+        (nextDriverId && o.assigned_driver_id !== nextDriverId);
+
+      if (!hasChange) continue;
+
+      const updateFields: Record<string, any> = {
+        ...buildClientSyncFields(o, nextCpId),
+        price_without_vat: nextPrice,
+        assigned_vehicle_id: nextVehicleId,
+        assigned_driver_id: nextDriverId,
+        updated_at: new Date().toISOString(),
+      };
+
+      const { error: updErr } = await (supabase.from('orders') as any)
+        .update(updateFields)
+        .eq('id', o.id);
+
+      if (!updErr) {
+        result.updated += 1;
+      }
+    }
+  } catch (err: any) {
+    console.error('Ошибка в syncOrdersWithTrip:', err?.message || err);
   }
 
   return result;
@@ -385,90 +613,154 @@ export async function backfillStrictDocOrders(
 
       const { data: pendingTripOrders, error: toErr } = await toQuery;
       if (toErr) return summary;
-      if (!pendingTripOrders?.length) {
-        lastBackfillAt.set(cacheKey, Date.now());
-        return summary;
-      }
 
-      const strictTripOrders = pendingTripOrders.filter(
+      const tripsNeedingSync = new Set<string>();
+
+      const strictTripOrders = (pendingTripOrders || []).filter(
         (to: any) =>
           to.trip_id &&
           to.counterparty?.name &&
           isStrictDocCounterparty(to.counterparty.name, options?.orgSettings),
       );
 
-      if (strictTripOrders.length === 0) {
-        lastBackfillAt.set(cacheKey, Date.now());
-        return summary;
+      if (strictTripOrders.length > 0) {
+        const tripIds = Array.from(new Set(strictTripOrders.map((to: any) => String(to.trip_id))));
+        const strictTripOrderIds = Array.from(
+          new Set(strictTripOrders.map((to: any) => String(to.id))),
+        );
+
+        let ordQuery = (supabase.from('orders') as any)
+          .select('id, active_trip_id, status, raw_parser_payload')
+          .in('active_trip_id', tripIds)
+          .neq('status', 'cancelled');
+
+        if (options?.organizationId) {
+          ordQuery = ordQuery.eq('organization_id', options.organizationId);
+        }
+
+        const { data: existingByTrip } = await ordQuery;
+
+        // Дополнительно проверяем покрытие по trip_order_id независимо от active_trip_id
+        let ordByToQuery = (supabase.from('orders') as any)
+          .select('id, active_trip_id, status, raw_parser_payload')
+          .in('raw_parser_payload->>trip_order_id', strictTripOrderIds)
+          .neq('status', 'cancelled');
+
+        if (options?.organizationId) {
+          ordByToQuery = ordByToQuery.eq('organization_id', options.organizationId);
+        }
+
+        const { data: existingByTo } = await ordByToQuery;
+
+        const existingMap = new Map<string, any>();
+        for (const o of existingByTrip || []) {
+          existingMap.set(String(o.id), o);
+        }
+        for (const o of existingByTo || []) {
+          existingMap.set(String(o.id), o);
+        }
+        const existingOrders = Array.from(existingMap.values());
+
+        // Для каждого trip_id проверяем, покрыты ли все его strict trip_orders заявками в orders
+        const coveredByTripOrderId = new Set<string>();
+        const orderCountByTripId = new Map<string, number>();
+
+        for (const o of existingOrders) {
+          const linkedToId = o.raw_parser_payload?.trip_order_id;
+          if (linkedToId) {
+            coveredByTripOrderId.add(String(linkedToId));
+          }
+          if (o.active_trip_id) {
+            const key = String(o.active_trip_id);
+            orderCountByTripId.set(key, (orderCountByTripId.get(key) || 0) + 1);
+          }
+        }
+
+        const strictCountByTripId = new Map<string, number>();
+        for (const to of strictTripOrders) {
+          const tid = String(to.trip_id);
+          strictCountByTripId.set(tid, (strictCountByTripId.get(tid) || 0) + 1);
+        }
+
+        for (const to of strictTripOrders) {
+          const tid = String(to.trip_id);
+          const hasExactLink = coveredByTripOrderId.has(String(to.id));
+          const existingCount = orderCountByTripId.get(tid) || 0;
+          const requiredCount = strictCountByTripId.get(tid) || 0;
+
+          if (!hasExactLink && existingCount < requiredCount) {
+            tripsNeedingSync.add(tid);
+          }
+        }
       }
 
-      const tripIds = Array.from(new Set(strictTripOrders.map((to: any) => String(to.trip_id))));
-      const strictTripOrderIds = Array.from(
-        new Set(strictTripOrders.map((to: any) => String(to.id))),
-      );
-
-      let ordQuery = (supabase.from('orders') as any)
-        .select('id, active_trip_id, status, raw_parser_payload')
-        .in('active_trip_id', tripIds)
-        .neq('status', 'cancelled');
+      // Drift-check: проверяем существующие заявки в docs_collection на расхождение с trip_orders/trips
+      // (например, если клиента или сумму исправили напрямую в БД или через другой модуль).
+      let docsOrdersQuery = (supabase.from('orders') as any)
+        .select(
+          `
+          id, active_trip_id, client_id, price_without_vat, assigned_vehicle_id, assigned_driver_id,
+          status, raw_parser_payload,
+          trip:trips(
+            id, lifecycle_status, asset_id, driver_id,
+            trip_orders(id, counterparty_id, amount, lifecycle_status, counterparty:counterparties(id, name))
+          )
+        `,
+        )
+        .eq('status', 'docs_collection');
 
       if (options?.organizationId) {
-        ordQuery = ordQuery.eq('organization_id', options.organizationId);
+        docsOrdersQuery = docsOrdersQuery.eq('organization_id', options.organizationId);
       }
 
-      const { data: existingByTrip } = await ordQuery;
+      const { data: docsOrders } = await docsOrdersQuery;
 
-      // Дополнительно проверяем покрытие по trip_order_id независимо от active_trip_id
-      let ordByToQuery = (supabase.from('orders') as any)
-        .select('id, active_trip_id, status, raw_parser_payload')
-        .in('raw_parser_payload->>trip_order_id', strictTripOrderIds)
-        .neq('status', 'cancelled');
+      for (const ord of docsOrders || []) {
+        if (!ord.active_trip_id || !ord.trip || ord.trip.lifecycle_status !== 'approved') continue;
+        const isEdoAccepted = Boolean(
+          ord.raw_parser_payload?.billing_docs?.client_accepted_edo ||
+          ord.raw_parser_payload?.billing_docs?.status === 'accepted',
+        );
+        if (isEdoAccepted) continue;
 
-      if (options?.organizationId) {
-        ordByToQuery = ordByToQuery.eq('organization_id', options.organizationId);
-      }
+        const allTripOrders: any[] = ord.trip.trip_orders || [];
+        const activeTos = allTripOrders.filter((to: any) => to.lifecycle_status !== 'cancelled');
+        const linkedToId = ord.raw_parser_payload?.trip_order_id;
+        const matchedTo = linkedToId
+          ? allTripOrders.find((to: any) => to.id === linkedToId)
+          : activeTos.length === 1
+            ? activeTos[0]
+            : activeTos.find((to: any) => to.counterparty_id === ord.client_id) || null;
 
-      const { data: existingByTo } = await ordByToQuery;
-
-      const existingMap = new Map<string, any>();
-      for (const o of existingByTrip || []) {
-        existingMap.set(String(o.id), o);
-      }
-      for (const o of existingByTo || []) {
-        existingMap.set(String(o.id), o);
-      }
-      const existingOrders = Array.from(existingMap.values());
-
-      // Для каждого trip_id проверяем, покрыты ли все его strict trip_orders заявками в orders
-      const coveredByTripOrderId = new Set<string>();
-      const orderCountByTripId = new Map<string, number>();
-
-      for (const o of existingOrders) {
-        const linkedToId = o.raw_parser_payload?.trip_order_id;
-        if (linkedToId) {
-          coveredByTripOrderId.add(String(linkedToId));
+        if (!matchedTo || matchedTo.lifecycle_status === 'cancelled') {
+          tripsNeedingSync.add(String(ord.active_trip_id));
+          continue;
         }
-        if (o.active_trip_id) {
-          const key = String(o.active_trip_id);
-          orderCountByTripId.set(key, (orderCountByTripId.get(key) || 0) + 1);
-        }
-      }
 
-      const tripsNeedingSync = new Set<string>();
-      const strictCountByTripId = new Map<string, number>();
-      for (const to of strictTripOrders) {
-        const tid = String(to.trip_id);
-        strictCountByTripId.set(tid, (strictCountByTripId.get(tid) || 0) + 1);
-      }
+        const expectedCpId = matchedTo.counterparty_id
+          ? resolveKnownMasterCounterpartyId(matchedTo.counterparty?.name || '') ||
+            matchedTo.counterparty_id
+          : null;
+        const stillStrict = isStrictDocCounterparty(
+          matchedTo.counterparty?.name,
+          options?.orgSettings,
+        );
+        const expectedPrice =
+          matchedTo.amount !== null && matchedTo.amount !== undefined
+            ? Number(matchedTo.amount)
+            : null;
 
-      for (const to of strictTripOrders) {
-        const tid = String(to.trip_id);
-        const hasExactLink = coveredByTripOrderId.has(String(to.id));
-        const existingCount = orderCountByTripId.get(tid) || 0;
-        const requiredCount = strictCountByTripId.get(tid) || 0;
+        const hasDrift =
+          !stillStrict ||
+          (expectedCpId && ord.client_id !== expectedCpId) ||
+          (expectedPrice !== null &&
+            expectedPrice > 0 &&
+            Number(ord.price_without_vat || 0) !== expectedPrice) ||
+          (ord.trip.asset_id && ord.assigned_vehicle_id !== ord.trip.asset_id) ||
+          (ord.trip.driver_id && ord.assigned_driver_id !== ord.trip.driver_id);
 
-        if (!hasExactLink && existingCount < requiredCount) {
-          tripsNeedingSync.add(tid);
+        if (hasDrift) {
+          tripsNeedingSync.add(String(ord.active_trip_id));
         }
       }
 
@@ -479,7 +771,7 @@ export async function backfillStrictDocOrders(
         });
         summary.syncedTrips += 1;
         summary.created += res.created;
-        summary.updated += res.updated;
+        summary.updated += res.updated + res.cancelled;
       }
 
       lastBackfillAt.set(cacheKey, Date.now());

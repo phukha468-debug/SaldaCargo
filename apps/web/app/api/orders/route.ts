@@ -45,36 +45,65 @@ export async function GET(req: Request) {
     const enriched = (data || []).map((o: any) => {
       let currentStatus = o.status;
 
-      // Авто-восстановление привязки контрагента из связанного рейса (trip_orders)
+      // Авто-синхронизация контрагента и статуса со связанным рейсом (trip_orders — единый источник истины)
+      const allTripOrders: any[] = (o.trip?.trip_orders as any[]) || [];
+      const activeTripOrders = allTripOrders.filter(
+        (to: any) => to.lifecycle_status !== 'cancelled',
+      );
       const targetTripOrderId = o.raw_parser_payload?.trip_order_id;
       const matchedTripOrder = targetTripOrderId
-        ? (o.trip?.trip_orders as any[])?.find((to: any) => to.id === targetTripOrderId)
+        ? allTripOrders.find((to: any) => to.id === targetTripOrderId)
         : null;
 
-      const primaryTripOrder =
-        matchedTripOrder ||
-        (o.trip?.trip_orders as any[])?.find(
-          (to: any) => to.lifecycle_status !== 'cancelled' && to.counterparty_id,
-        ) ||
-        (o.trip?.trip_orders as any[])?.[0];
+      const authoritativeTripOrder =
+        (matchedTripOrder && matchedTripOrder.lifecycle_status !== 'cancelled'
+          ? matchedTripOrder
+          : null) || (activeTripOrders.length === 1 ? activeTripOrders[0] : null);
 
-      if (!o.client && primaryTripOrder?.counterparty) {
-        o.client = primaryTripOrder.counterparty;
-        o.client_id = primaryTripOrder.counterparty_id;
-        (supabase.from('orders') as any)
-          .update({
-            client_id: primaryTripOrder.counterparty_id,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', o.id)
-          .then();
+      const fallbackTripOrder =
+        authoritativeTripOrder ||
+        activeTripOrders.find((to: any) => to.counterparty_id) ||
+        allTripOrders[0];
+
+      const effectiveTripOrder = authoritativeTripOrder || (!o.client ? fallbackTripOrder : null);
+
+      if (
+        effectiveTripOrder?.counterparty &&
+        effectiveTripOrder.counterparty_id &&
+        o.client_id !== effectiveTripOrder.counterparty_id
+      ) {
+        const prevClientId = o.client_id;
+        o.client = effectiveTripOrder.counterparty;
+        o.client_id = effectiveTripOrder.counterparty_id;
+        const clientSyncPatch: Record<string, any> = {
+          client_id: effectiveTripOrder.counterparty_id,
+          updated_at: new Date().toISOString(),
+        };
+        if (prevClientId && prevClientId !== effectiveTripOrder.counterparty_id) {
+          if (o.shipper_id === prevClientId) {
+            clientSyncPatch.shipper_id = effectiveTripOrder.counterparty_id;
+            o.shipper_id = effectiveTripOrder.counterparty_id;
+          }
+          if (o.consignee_id === prevClientId) {
+            clientSyncPatch.consignee_id = effectiveTripOrder.counterparty_id;
+            o.consignee_id = effectiveTripOrder.counterparty_id;
+          }
+          if (o.loading_org_name) {
+            clientSyncPatch.loading_org_name = null;
+            o.loading_org_name = null;
+          }
+        }
+        (supabase.from('orders') as any).update(clientSyncPatch).eq('id', o.id).then();
       }
 
       const effectiveName = o.client?.name || o.loading_org_name || '';
 
       // Автоматическая фоновая синхронизация со связанным рейсом (trips)
       if (o.trip) {
-        if (o.trip.lifecycle_status === 'cancelled') {
+        if (
+          o.trip.lifecycle_status === 'cancelled' ||
+          (matchedTripOrder && matchedTripOrder.lifecycle_status === 'cancelled')
+        ) {
           if (currentStatus !== 'cancelled') {
             currentStatus = 'cancelled';
             (supabase.from('orders') as any)
@@ -90,7 +119,8 @@ export async function GET(req: Request) {
           if (
             currentStatus === 'in_progress' ||
             currentStatus === 'pending_review' ||
-            (currentStatus === 'completed' && isStrict && !isEdoAccepted)
+            (currentStatus === 'completed' && isStrict && !isEdoAccepted) ||
+            (currentStatus === 'docs_collection' && !isStrict && !isEdoAccepted)
           ) {
             currentStatus = targetStatus;
             (supabase.from('orders') as any)

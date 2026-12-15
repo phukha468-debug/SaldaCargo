@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   syncStrictOrdersForTrip,
+  syncOrdersWithTrip,
   backfillStrictDocOrders,
   syncInvoiceToOrder,
   resetBackfillStrictDocOrdersState,
@@ -369,6 +370,9 @@ describe('orderTripSync', () => {
           tripOrdersQueries += 1;
           return makeQueryMock({ data: [], error: null });
         }
+        if (table === 'orders') {
+          return makeQueryMock({ data: [], error: null });
+        }
         throw new Error(`Unexpected table: ${table}`);
       }),
     };
@@ -474,5 +478,281 @@ describe('orderTripSync', () => {
     expect(updatedPayloads[0].raw_parser_payload.detected_route_summary).toBe(
       'г. Реж ➔ г. Карпинск ➔ Рудничный ➔ Маломальский',
     );
+  });
+
+  it('syncs client change from Geostroy to non-strict client and moves docs_collection -> completed (case 1167)', async () => {
+    const updatedPayloads: any[] = [];
+    const CP_GEOSTROY = '83db41b2-c050-4013-a878-bda2ab5c226e';
+    const CP_OTHER = '99999999-9999-4999-8999-999999999999';
+
+    const tripData = {
+      id: TRIP_ID,
+      organization_id: ORG_ID,
+      trip_number: 1167,
+      lifecycle_status: 'approved',
+      started_at: '2026-12-11T08:00:00Z',
+      asset_id: 'asset-914',
+      driver_id: 'driver-verzilin',
+      trip_orders: [
+        {
+          id: 'to-1167',
+          counterparty_id: CP_OTHER,
+          amount: '3000.00',
+          payment_method: 'bank_invoice',
+          settlement_status: 'pending',
+          lifecycle_status: 'approved',
+          description: 'Погрузка — Салда',
+          invoice_number: null,
+          invoice_date: null,
+          counterparty: {
+            id: CP_OTHER,
+            name: 'ООО «Реальный клиент»',
+            is_legal_entity: true,
+          },
+        },
+      ],
+    };
+
+    const existingOrders = [
+      {
+        id: 'ord-1167',
+        status: 'docs_collection',
+        client_id: CP_GEOSTROY,
+        shipper_id: CP_GEOSTROY,
+        consignee_id: CP_GEOSTROY,
+        loading_org_name: 'ООО "Геостройиндустрия"',
+        active_trip_id: TRIP_ID,
+        price_without_vat: 3000,
+        assigned_vehicle_id: 'asset-914',
+        assigned_driver_id: 'driver-verzilin',
+        raw_parser_payload: {
+          trip_order_id: 'to-1167',
+          billing_docs: { status: 'in_progress', client_accepted_edo: false },
+        },
+      },
+    ];
+
+    const supabase = {
+      from: vi.fn((table: string) => {
+        if (table === 'trips') {
+          return makeQueryMock({ data: tripData, error: null });
+        }
+        if (table === 'orders') {
+          return {
+            select: vi.fn(() => makeQueryMock({ data: existingOrders, error: null })),
+            update: vi.fn((payload: any) => {
+              updatedPayloads.push(payload);
+              return makeQueryMock({ data: null, error: null });
+            }),
+          };
+        }
+        throw new Error(`Unexpected table: ${table}`);
+      }),
+    };
+
+    const res = await syncStrictOrdersForTrip(supabase, TRIP_ID, { organizationId: ORG_ID });
+
+    expect(res).toEqual({ created: 0, updated: 0, cancelled: 1 });
+    expect(updatedPayloads).toHaveLength(1);
+    expect(updatedPayloads[0].status).toBe('completed');
+    expect(updatedPayloads[0].client_id).toBe(CP_OTHER);
+    expect(updatedPayloads[0].shipper_id).toBe(CP_OTHER);
+    expect(updatedPayloads[0].consignee_id).toBe(CP_OTHER);
+    expect(updatedPayloads[0].loading_org_name).toBeNull();
+  });
+
+  it('backfillStrictDocOrders detects client drift in docs_collection after direct DB edit (case 1167)', async () => {
+    const updatedPayloads: any[] = [];
+    const CP_GEOSTROY = '83db41b2-c050-4013-a878-bda2ab5c226e';
+    const CP_OTHER = '99999999-9999-4999-8999-999999999999';
+
+    const tripData = {
+      id: TRIP_ID,
+      organization_id: ORG_ID,
+      trip_number: 1167,
+      lifecycle_status: 'approved',
+      started_at: '2026-12-11T08:00:00Z',
+      asset_id: 'asset-914',
+      driver_id: 'driver-verzilin',
+      trip_orders: [
+        {
+          id: 'to-1167',
+          counterparty_id: CP_OTHER,
+          amount: '3000.00',
+          payment_method: 'bank_invoice',
+          settlement_status: 'pending',
+          lifecycle_status: 'approved',
+          counterparty: { id: CP_OTHER, name: 'ООО «Реальный клиент»', is_legal_entity: true },
+        },
+      ],
+    };
+
+    const staleDocsOrder = {
+      id: 'ord-1167',
+      status: 'docs_collection',
+      client_id: CP_GEOSTROY,
+      shipper_id: CP_GEOSTROY,
+      consignee_id: CP_GEOSTROY,
+      active_trip_id: TRIP_ID,
+      price_without_vat: 3000,
+      assigned_vehicle_id: 'asset-914',
+      assigned_driver_id: 'driver-verzilin',
+      raw_parser_payload: {
+        trip_order_id: 'to-1167',
+        billing_docs: { status: 'in_progress', client_accepted_edo: false },
+      },
+      trip: tripData,
+    };
+
+    const supabase = {
+      from: vi.fn((table: string) => {
+        if (table === 'trip_orders') {
+          return makeQueryMock({ data: [], error: null });
+        }
+        if (table === 'trips') {
+          return makeQueryMock({ data: tripData, error: null });
+        }
+        if (table === 'orders') {
+          return {
+            select: vi.fn(() => makeQueryMock({ data: [staleDocsOrder], error: null })),
+            update: vi.fn((payload: any) => {
+              updatedPayloads.push(payload);
+              return makeQueryMock({ data: null, error: null });
+            }),
+          };
+        }
+        throw new Error(`Unexpected table: ${table}`);
+      }),
+    };
+
+    const summary = await backfillStrictDocOrders(supabase, {
+      organizationId: ORG_ID,
+      force: true,
+    });
+
+    expect(summary).toEqual({ syncedTrips: 1, created: 0, updated: 1 });
+    expect(updatedPayloads).toHaveLength(1);
+    expect(updatedPayloads[0].client_id).toBe(CP_OTHER);
+    expect(updatedPayloads[0].status).toBe('completed');
+  });
+
+  it('syncs legacy docs_collection order without trip_order_id when client becomes non-strict', async () => {
+    const updatedPayloads: any[] = [];
+    const CP_GEOSTROY = '83db41b2-c050-4013-a878-bda2ab5c226e';
+    const CP_OTHER = '99999999-9999-4999-8999-999999999999';
+
+    const tripData = {
+      id: TRIP_ID,
+      organization_id: ORG_ID,
+      trip_number: 1167,
+      lifecycle_status: 'approved',
+      asset_id: 'asset-914',
+      driver_id: 'driver-verzilin',
+      trip_orders: [
+        {
+          id: 'to-1167',
+          counterparty_id: CP_OTHER,
+          amount: '3000.00',
+          lifecycle_status: 'approved',
+          counterparty: { id: CP_OTHER, name: 'ИП Иванов', is_legal_entity: false },
+        },
+      ],
+    };
+
+    const legacyOrder = {
+      id: 'ord-legacy-1167',
+      status: 'docs_collection',
+      client_id: CP_GEOSTROY,
+      active_trip_id: TRIP_ID,
+      price_without_vat: 3000,
+      raw_parser_payload: {},
+    };
+
+    const supabase = {
+      from: vi.fn((table: string) => {
+        if (table === 'trips') return makeQueryMock({ data: tripData, error: null });
+        if (table === 'orders') {
+          return {
+            select: vi.fn(() => makeQueryMock({ data: [legacyOrder], error: null })),
+            update: vi.fn((payload: any) => {
+              updatedPayloads.push(payload);
+              return makeQueryMock({ data: null, error: null });
+            }),
+          };
+        }
+        throw new Error(`Unexpected table: ${table}`);
+      }),
+    };
+
+    const res = await syncStrictOrdersForTrip(supabase, TRIP_ID);
+
+    expect(res).toEqual({ created: 0, updated: 0, cancelled: 1 });
+    expect(updatedPayloads).toHaveLength(1);
+    expect(updatedPayloads[0].status).toBe('completed');
+    expect(updatedPayloads[0].client_id).toBe(CP_OTHER);
+    expect(updatedPayloads[0].raw_parser_payload.trip_order_id).toBe('to-1167');
+  });
+
+  it('syncOrdersWithTrip updates linked order client and price even when trip is still in draft', async () => {
+    const updatedPayloads: any[] = [];
+    const CP_GEOSTROY = '83db41b2-c050-4013-a878-bda2ab5c226e';
+    const CP_OTHER = '99999999-9999-4999-8999-999999999999';
+
+    const tripData = {
+      id: TRIP_ID,
+      organization_id: ORG_ID,
+      lifecycle_status: 'draft',
+      asset_id: 'asset-914',
+      driver_id: 'driver-verzilin',
+      trip_orders: [
+        {
+          id: 'to-draft',
+          counterparty_id: CP_OTHER,
+          amount: '4500.00',
+          lifecycle_status: 'draft',
+          counterparty: { id: CP_OTHER, name: 'ООО «Новый клиент»' },
+        },
+      ],
+    };
+
+    const linkedOrder = {
+      id: 'ord-draft',
+      status: 'pending_review',
+      client_id: CP_GEOSTROY,
+      shipper_id: CP_GEOSTROY,
+      consignee_id: CP_GEOSTROY,
+      active_trip_id: TRIP_ID,
+      price_without_vat: 3000,
+      assigned_vehicle_id: 'asset-old',
+      assigned_driver_id: 'driver-old',
+      raw_parser_payload: {},
+    };
+
+    const supabase = {
+      from: vi.fn((table: string) => {
+        if (table === 'trips') return makeQueryMock({ data: tripData, error: null });
+        if (table === 'orders') {
+          return {
+            select: vi.fn(() => makeQueryMock({ data: [linkedOrder], error: null })),
+            update: vi.fn((payload: any) => {
+              updatedPayloads.push(payload);
+              return makeQueryMock({ data: null, error: null });
+            }),
+          };
+        }
+        throw new Error(`Unexpected table: ${table}`);
+      }),
+    };
+
+    const res = await syncOrdersWithTrip(supabase, TRIP_ID, { organizationId: ORG_ID });
+
+    expect(res).toEqual({ created: 0, updated: 1, cancelled: 0 });
+    expect(updatedPayloads).toHaveLength(1);
+    expect(updatedPayloads[0].client_id).toBe(CP_OTHER);
+    expect(updatedPayloads[0].shipper_id).toBe(CP_OTHER);
+    expect(updatedPayloads[0].consignee_id).toBe(CP_OTHER);
+    expect(updatedPayloads[0].price_without_vat).toBe(4500);
+    expect(updatedPayloads[0].assigned_vehicle_id).toBe('asset-914');
+    expect(updatedPayloads[0].assigned_driver_id).toBe('driver-verzilin');
   });
 });

@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
 import { NextResponse } from 'next/server';
+import { syncOrdersWithTrip } from '@saldacargo/domain-service';
 import {
   isNoCashCounterparty,
   isTerritoryCounterparty,
@@ -36,6 +37,7 @@ export async function PATCH(
       .eq('trip_id', tripId);
 
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    await syncOrdersWithTrip(supabase, tripId);
     return NextResponse.json({ ok: true });
   }
 
@@ -137,6 +139,7 @@ export async function PATCH(
       .eq('trip_id', tripId);
 
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    await syncOrdersWithTrip(supabase, tripId);
     return NextResponse.json({ ok: true });
   }
 

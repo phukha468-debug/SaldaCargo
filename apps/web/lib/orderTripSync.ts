@@ -1,5 +1,6 @@
 export {
   syncStrictOrdersForTrip,
+  syncOrdersWithTrip,
   backfillStrictDocOrders,
   syncInvoiceToOrder,
   type SyncStrictOrdersOptions,

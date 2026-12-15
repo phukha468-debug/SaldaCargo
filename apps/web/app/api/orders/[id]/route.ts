@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getVerifiedWebUserId } from '@/lib/auth';
+import { syncTripFinancials } from '@/lib/tripFinancials';
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -132,37 +134,63 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    // Синхронизация ставки на лету (в пути): обновляем связанный trip_orders при изменении price_without_vat
+    // Синхронизация ставки и клиента обратно в связанный trip_orders (точечно по trip_order_id, если есть)
     const targetTripId = currentOrder?.active_trip_id || updated.active_trip_id;
-    if (updatePayload.price_without_vat !== undefined && targetTripId) {
-      const newPrice = Number(updatePayload.price_without_vat) || 0;
-      await (supabase.from('trip_orders') as any)
-        .update({ amount: newPrice })
-        .eq('trip_id', targetTripId);
-    }
+    const linkedTripOrderId =
+      updated.raw_parser_payload?.trip_order_id || existingPayload?.trip_order_id || null;
 
-    // Синхронизация водителя в связанном рейсе при смене водителя на заявке
-    if (updatePayload.assigned_driver_id && targetTripId) {
-      await (supabase.from('trips') as any)
-        .update({
-          driver_id: updatePayload.assigned_driver_id,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', targetTripId);
-    }
+    if (targetTripId) {
+      const tripOrderPatch: Record<string, any> = {};
+      if (updatePayload.price_without_vat !== undefined) {
+        tripOrderPatch.amount = (Number(updatePayload.price_without_vat) || 0).toFixed(2);
+      }
+      if (body.client_id !== undefined && updatePayload.client_id) {
+        tripOrderPatch.counterparty_id = updatePayload.client_id;
+      }
 
-    if (['docs_collection', 'completed'].includes(updatePayload.status) && targetTripId) {
-      await (supabase.from('trips') as any)
-        .update({
-          status: 'completed',
-          lifecycle_status: 'approved',
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', targetTripId);
-      await (supabase.from('trip_orders') as any)
-        .update({ lifecycle_status: 'approved' })
-        .eq('trip_id', targetTripId)
-        .neq('lifecycle_status', 'cancelled');
+      if (Object.keys(tripOrderPatch).length > 0) {
+        let toUpdateQuery = (supabase.from('trip_orders') as any).update(tripOrderPatch);
+        if (linkedTripOrderId) {
+          toUpdateQuery = toUpdateQuery.eq('id', linkedTripOrderId).eq('trip_id', targetTripId);
+        } else {
+          toUpdateQuery = toUpdateQuery
+            .eq('trip_id', targetTripId)
+            .neq('lifecycle_status', 'cancelled');
+        }
+        await toUpdateQuery;
+      }
+
+      // Синхронизация водителя и ТС в связанном рейсе при смене на заявке
+      const tripPatch: Record<string, any> = {};
+      if (updatePayload.assigned_driver_id) {
+        tripPatch.driver_id = updatePayload.assigned_driver_id;
+      }
+      if (updatePayload.assigned_vehicle_id) {
+        tripPatch.asset_id = updatePayload.assigned_vehicle_id;
+      }
+      if (Object.keys(tripPatch).length > 0) {
+        tripPatch.updated_at = new Date().toISOString();
+        await (supabase.from('trips') as any).update(tripPatch).eq('id', targetTripId);
+      }
+
+      if (['docs_collection', 'completed'].includes(updatePayload.status)) {
+        await (supabase.from('trips') as any)
+          .update({
+            status: 'completed',
+            lifecycle_status: 'approved',
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', targetTripId);
+        await (supabase.from('trip_orders') as any)
+          .update({ lifecycle_status: 'approved' })
+          .eq('trip_id', targetTripId)
+          .neq('lifecycle_status', 'cancelled');
+      }
+
+      if (Object.keys(tripOrderPatch).length > 0 || Object.keys(tripPatch).length > 0) {
+        const adminId = (await getVerifiedWebUserId()) ?? null;
+        await syncTripFinancials(supabase, targetTripId, adminId);
+      }
     }
 
     const enriched = {
