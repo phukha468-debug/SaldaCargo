@@ -3,7 +3,11 @@
 
 import React, { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { FINANCIAL_CATEGORIES } from '@saldacargo/shared';
+import {
+  FINANCIAL_CATEGORIES,
+  isPrivateClientCounterparty,
+  validateTripOrderInput,
+} from '@saldacargo/shared';
 
 export interface SmartTripOrderModalProps {
   trip: any;
@@ -387,42 +391,58 @@ export function SmartTripOrderModal({ trip, isOpen, onClose, onSaved }: SmartTri
     setExpenses((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  const validationError = useMemo(() => {
+    if (orders.length === 0) {
+      return 'Добавьте хотя бы один заказ с клиентом и суммой';
+    }
+    for (let i = 0; i < orders.length; i++) {
+      const o = orders[i]!;
+      const res = validateTripOrderInput({
+        counterpartyId: o.counterparty_id,
+        counterpartyName: o.counterparty_name,
+        amount: o.amount,
+        description: o.description,
+      });
+      if (!res.valid) {
+        return orders.length > 1
+          ? `Заказ #${i + 1}: ${res.error}`
+          : (res.error ?? 'Заполните обязательные поля заказа');
+      }
+    }
+    return null;
+  }, [orders]);
+
   const handleSave = async () => {
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
     setSaving(true);
     setError('');
     try {
-      const ordersPayload = orders
-        .filter(
-          (o) =>
-            !o.isNew ||
-            o.counterparty_id ||
-            o.counterparty_name.trim() ||
-            Number(o.amount || 0) > 0 ||
-            Number(o.driver_pay || 0) > 0,
-        )
-        .map((o) => {
-          const validLoaders = o.loaders.filter((l) => l.id || Number(l.pay || 0) > 0);
-          const loadingPayNum = tripKind === 'local' ? Number(o.driver_loader_pay || 0) : 0;
-          return {
-            id: o.isNew ? undefined : o.id,
-            isNew: o.isNew,
-            counterparty_id: o.counterparty_id || null,
-            counterparty_name: o.counterparty_name.trim() || undefined,
-            amount: String(Number(o.amount || 0)),
-            driver_pay: String(Number(o.driver_pay || 0)),
-            driver_loader_pay: String(loadingPayNum),
-            is_driver_loader: loadingPayNum > 0,
-            direction:
-              tripKind === 'local' ? 'local' : tripKind === 'prr' ? 'loaders_only' : 'intercity',
-            loaders_data: validLoaders,
-            loader_id: validLoaders[0]?.id || null,
-            loader_pay: String(Number(validLoaders[0]?.pay || 0)),
-            loader2_id: validLoaders[1]?.id || null,
-            loader2_pay: String(Number(validLoaders[1]?.pay || 0)),
-            payment_method: o.payment_method,
-            description: o.description.trim() || undefined,
-          };
-        });
+      const ordersPayload = orders.map((o) => {
+        const validLoaders = o.loaders.filter((l) => l.id || Number(l.pay || 0) > 0);
+        const loadingPayNum = tripKind === 'local' ? Number(o.driver_loader_pay || 0) : 0;
+        return {
+          id: o.isNew ? undefined : o.id,
+          isNew: o.isNew,
+          counterparty_id: o.counterparty_id || null,
+          counterparty_name: o.counterparty_name.trim() || undefined,
+          amount: String(Number(o.amount || 0)),
+          driver_pay: String(Number(o.driver_pay || 0)),
+          driver_loader_pay: String(loadingPayNum),
+          is_driver_loader: loadingPayNum > 0,
+          direction:
+            tripKind === 'local' ? 'local' : tripKind === 'prr' ? 'loaders_only' : 'intercity',
+          loaders_data: validLoaders,
+          loader_id: validLoaders[0]?.id || null,
+          loader_pay: String(Number(validLoaders[0]?.pay || 0)),
+          loader2_id: validLoaders[1]?.id || null,
+          loader2_pay: String(Number(validLoaders[1]?.pay || 0)),
+          payment_method: o.payment_method,
+          description: o.description.trim() || undefined,
+        };
+      });
 
       const expensesPayload = expenses
         .filter((e) => !e.isNew || Number(e.amount || 0) > 0)
@@ -807,13 +827,27 @@ export function SmartTripOrderModal({ trip, isOpen, onClose, onSaved }: SmartTri
               )}
 
               {/* Комментарий к заказу */}
-              <input
-                type="text"
-                value={order.description}
-                onChange={(e) => updateOrder(idx, { description: e.target.value })}
-                placeholder="Комментарий / груз, маршрут, адрес..."
-                className="w-full rounded-xl border border-zinc-200 bg-white px-2.5 h-8 text-xs font-bold text-zinc-900 focus:border-orange-500 focus:outline-none"
-              />
+              {(() => {
+                const isPrivate = isPrivateClientCounterparty(order.counterparty_name);
+                const needsComment = isPrivate && !order.description.trim();
+                return (
+                  <input
+                    type="text"
+                    value={order.description}
+                    onChange={(e) => updateOrder(idx, { description: e.target.value })}
+                    placeholder={
+                      isPrivate
+                        ? 'Комментарий обязателен для частного клиента *'
+                        : 'Комментарий / груз, маршрут, адрес...'
+                    }
+                    className={`w-full rounded-xl border px-2.5 h-8 text-xs font-bold text-zinc-900 focus:border-orange-500 focus:outline-none ${
+                      needsComment
+                        ? 'border-rose-400 bg-rose-50/40 placeholder:text-rose-500'
+                        : 'border-zinc-200 bg-white'
+                    }`}
+                  />
+                );
+              })()}
             </div>
           );
         })}
@@ -1043,12 +1077,17 @@ export function SmartTripOrderModal({ trip, isOpen, onClose, onSaved }: SmartTri
 
       {/* ── Закреплённая нижняя кнопка ── */}
       <div className="shrink-0 px-3 py-2 bg-white border-t border-zinc-200 shadow-lg pb-[calc(env(safe-area-inset-bottom,0px)+8px)]">
-        <div className="max-w-lg mx-auto">
+        <div className="max-w-lg mx-auto space-y-1">
+          {validationError && (
+            <div className="text-[11px] font-bold text-rose-600 text-center truncate">
+              ⚠️ {validationError}
+            </div>
+          )}
           <button
             type="button"
             onClick={handleSave}
-            disabled={saving}
-            className="w-full h-9 rounded-xl bg-orange-600 hover:bg-orange-500 active:bg-orange-700 active:scale-[0.99] text-white font-black text-xs uppercase tracking-wider shadow-sm transition-all disabled:opacity-50 flex items-center justify-center gap-1.5"
+            disabled={saving || Boolean(validationError)}
+            className="w-full h-9 rounded-xl bg-orange-600 hover:bg-orange-500 active:bg-orange-700 active:scale-[0.99] text-white font-black text-xs uppercase tracking-wider shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
           >
             <span>✅</span>
             <span>{saving ? 'Сохраняем...' : 'Сохранить изменения'}</span>

@@ -15,6 +15,7 @@ import {
   resolveKnownMasterCounterpartyId,
   cleanCounterpartySearchName,
   escapePostgrestValue,
+  validateTripOrderInput,
 } from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
 
@@ -29,10 +30,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     let query = supabase.from('trips').select(
       `
       id, trip_number, status, lifecycle_status, started_at, ended_at, created_at,
+      approved_by, approved_at,
       trip_type, odometer_start, odometer_end, driver_note, admin_note,
       asset:assets(id, short_name, reg_number, notes, asset_type:asset_types(code, name)),
       driver:users!trips_driver_id_fkey(id, name),
       loader:users!trips_loader_id_fkey(id, name),
+      approver:users!trips_approved_by_fkey(id, name),
       trip_orders(
         id, amount, driver_pay, loader_pay, loader2_pay,
         loader_id, loader2_id, description,
@@ -127,6 +130,44 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
     if (tripError || !trip) {
       return NextResponse.json({ error: tripError?.message ?? 'Рейс не найден' }, { status: 404 });
+    }
+
+    // 1.0 Предварительная валидация заказов (до любых мутаций в БД)
+    if (body.orders !== undefined) {
+      if (!Array.isArray(body.orders) || body.orders.length === 0) {
+        return NextResponse.json(
+          { error: 'Нельзя сохранить рейс без заказов: укажите клиента и сумму' },
+          { status: 400 },
+        );
+      }
+
+      const cpIdsToCheck = Array.from(
+        new Set(body.orders.map((o) => o.counterparty_id).filter(Boolean)),
+      ) as string[];
+      const cpNameMap = new Map<string, string>();
+      if (cpIdsToCheck.length > 0) {
+        const { data: cps } = await (supabase.from('counterparties') as any)
+          .select('id, name')
+          .in('id', cpIdsToCheck);
+        (cps || []).forEach((c: any) => cpNameMap.set(c.id, c.name));
+      }
+
+      for (let i = 0; i < body.orders.length; i++) {
+        const ord = body.orders[i]!;
+        const cpName =
+          ord.counterparty_name?.trim() ||
+          (ord.counterparty_id ? cpNameMap.get(ord.counterparty_id) : undefined);
+        const validation = validateTripOrderInput({
+          counterpartyId: ord.counterparty_id,
+          counterpartyName: cpName,
+          amount: ord.amount,
+          description: ord.description,
+        });
+        if (!validation.valid) {
+          const prefix = body.orders.length > 1 ? `Заказ #${i + 1}: ` : '';
+          return NextResponse.json({ error: `${prefix}${validation.error}` }, { status: 400 });
+        }
+      }
     }
 
     // 1.1 Обновление данных самого рейса (одометр, тип, ТС, заметки, подотчёт наличных, водитель)

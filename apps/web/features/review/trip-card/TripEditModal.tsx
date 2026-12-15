@@ -3,7 +3,12 @@
 
 import React, { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { FINANCIAL_CATEGORIES } from '@saldacargo/shared';
+import {
+  FINANCIAL_CATEGORIES,
+  isInternalCounterparty,
+  isPrivateClientCounterparty,
+  validateTripOrderInput,
+} from '@saldacargo/shared';
 import type { TripForReview } from '../types';
 
 export interface TripEditModalProps {
@@ -369,42 +374,58 @@ export function TripEditModal({
     setExpenses((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  const validationError = useMemo(() => {
+    if (orders.length === 0) {
+      return 'Добавьте хотя бы один заказ с клиентом и суммой';
+    }
+    for (let i = 0; i < orders.length; i++) {
+      const o = orders[i]!;
+      const res = validateTripOrderInput({
+        counterpartyId: o.counterparty_id,
+        counterpartyName: o.counterparty_name,
+        amount: o.amount,
+        description: o.description,
+      });
+      if (!res.valid) {
+        return orders.length > 1
+          ? `Заказ #${i + 1}: ${res.error}`
+          : (res.error ?? 'Заполните обязательные поля заказа');
+      }
+    }
+    return null;
+  }, [orders]);
+
   const handleSave = async () => {
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
     setSaving(true);
     setError('');
     try {
-      const ordersPayload = orders
-        .filter(
-          (o) =>
-            !o.isNew ||
-            o.counterparty_id ||
-            o.counterparty_name.trim() ||
-            Number(o.amount || 0) > 0 ||
-            Number(o.driver_pay || 0) > 0,
-        )
-        .map((o) => {
-          const validLoaders = o.loaders.filter((l) => l.id || Number(l.pay || 0) > 0);
-          const loadingPayNum = tripKind === 'local' ? Number(o.driver_loader_pay || 0) : 0;
-          return {
-            id: o.isNew ? undefined : o.id,
-            isNew: o.isNew,
-            counterparty_id: o.counterparty_id || null,
-            counterparty_name: o.counterparty_name.trim() || undefined,
-            amount: String(Number(o.amount || 0)),
-            driver_pay: String(Number(o.driver_pay || 0)),
-            driver_loader_pay: String(loadingPayNum),
-            is_driver_loader: loadingPayNum > 0,
-            direction:
-              tripKind === 'local' ? 'local' : tripKind === 'prr' ? 'loaders_only' : 'intercity',
-            loaders_data: validLoaders,
-            loader_id: validLoaders[0]?.id || null,
-            loader_pay: String(Number(validLoaders[0]?.pay || 0)),
-            loader2_id: validLoaders[1]?.id || null,
-            loader2_pay: String(Number(validLoaders[1]?.pay || 0)),
-            payment_method: o.payment_method,
-            description: o.description.trim() || undefined,
-          };
-        });
+      const ordersPayload = orders.map((o) => {
+        const validLoaders = o.loaders.filter((l) => l.id || Number(l.pay || 0) > 0);
+        const loadingPayNum = tripKind === 'local' ? Number(o.driver_loader_pay || 0) : 0;
+        return {
+          id: o.isNew ? undefined : o.id,
+          isNew: o.isNew,
+          counterparty_id: o.counterparty_id || null,
+          counterparty_name: o.counterparty_name.trim() || undefined,
+          amount: String(Number(o.amount || 0)),
+          driver_pay: String(Number(o.driver_pay || 0)),
+          driver_loader_pay: String(loadingPayNum),
+          is_driver_loader: loadingPayNum > 0,
+          direction:
+            tripKind === 'local' ? 'local' : tripKind === 'prr' ? 'loaders_only' : 'intercity',
+          loaders_data: validLoaders,
+          loader_id: validLoaders[0]?.id || null,
+          loader_pay: String(Number(validLoaders[0]?.pay || 0)),
+          loader2_id: validLoaders[1]?.id || null,
+          loader2_pay: String(Number(validLoaders[1]?.pay || 0)),
+          payment_method: o.payment_method,
+          description: o.description.trim() || undefined,
+        };
+      });
 
       const expensesPayload = expenses
         .filter((e) => !e.isNew || Number(e.amount || 0) > 0)
@@ -656,14 +677,22 @@ export function TripEditModal({
                     {/* Сумма заказа */}
                     <div className="space-y-1.5">
                       <label className="block text-xs font-extrabold text-zinc-500 uppercase tracking-wider pl-0.5">
-                        Сумма заказа, ₽
+                        Сумма заказа, ₽{' '}
+                        {!isInternalCounterparty(order.counterparty_name) && (
+                          <span className="text-rose-600">*</span>
+                        )}
                       </label>
                       <input
                         type="number"
                         value={order.amount}
                         onChange={(e) => updateOrder(idx, { amount: e.target.value })}
                         placeholder="0"
-                        className="w-full rounded-2xl border-2 border-zinc-300 bg-white px-4 h-16 text-3xl font-black text-zinc-900 focus:border-orange-500 focus:outline-none"
+                        className={`w-full rounded-2xl border-2 px-4 h-16 text-3xl font-black text-zinc-900 focus:border-orange-500 focus:outline-none ${
+                          !isInternalCounterparty(order.counterparty_name) &&
+                          (!order.amount || Number(order.amount) <= 0)
+                            ? 'border-rose-300 bg-rose-50/30'
+                            : 'border-zinc-300 bg-white'
+                        }`}
                       />
                     </div>
 
@@ -789,18 +818,37 @@ export function TripEditModal({
                     </div>
 
                     {/* Комментарий */}
-                    <div className="space-y-1.5">
-                      <label className="block text-xs font-extrabold text-zinc-500 uppercase tracking-wider pl-0.5">
-                        Комментарий / груз
-                      </label>
-                      <input
-                        type="text"
-                        value={order.description}
-                        onChange={(e) => updateOrder(idx, { description: e.target.value })}
-                        placeholder="Груз, маршрут, адрес..."
-                        className="w-full rounded-2xl border-2 border-zinc-200 bg-white px-4 h-12 text-base font-bold text-zinc-900 focus:border-orange-500 focus:outline-none"
-                      />
-                    </div>
+                    {(() => {
+                      const isPrivate = isPrivateClientCounterparty(order.counterparty_name);
+                      const needsComment = isPrivate && !order.description.trim();
+                      return (
+                        <div className="space-y-1.5">
+                          <label className="block text-xs font-extrabold text-zinc-500 uppercase tracking-wider pl-0.5">
+                            Комментарий / груз{' '}
+                            {isPrivate && (
+                              <span className="text-rose-600">
+                                * (обязательно для частного клиента)
+                              </span>
+                            )}
+                          </label>
+                          <input
+                            type="text"
+                            value={order.description}
+                            onChange={(e) => updateOrder(idx, { description: e.target.value })}
+                            placeholder={
+                              isPrivate
+                                ? 'Кто клиент, что везём, адрес... (обязательно)'
+                                : 'Груз, маршрут, адрес...'
+                            }
+                            className={`w-full rounded-2xl border-2 px-4 h-12 text-base font-bold text-zinc-900 focus:border-orange-500 focus:outline-none ${
+                              needsComment
+                                ? 'border-rose-400 bg-rose-50/40'
+                                : 'border-zinc-200 bg-white'
+                            }`}
+                          />
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })}
@@ -1056,6 +1104,14 @@ export function TripEditModal({
           </div>
 
           <div className="flex items-center gap-2">
+            {validationError && (
+              <span
+                className="text-xs font-bold text-rose-600 max-w-[260px] truncate"
+                title={validationError}
+              >
+                ⚠️ {validationError}
+              </span>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -1066,8 +1122,9 @@ export function TripEditModal({
             <button
               type="button"
               onClick={handleSave}
-              disabled={saving}
-              className="px-6 h-12 rounded-2xl bg-orange-600 hover:bg-orange-500 active:bg-orange-700 text-white font-black text-sm uppercase tracking-wider shadow-md transition-all disabled:opacity-50 flex items-center gap-2 cursor-pointer"
+              disabled={saving || Boolean(validationError)}
+              title={validationError || undefined}
+              className="px-6 h-12 rounded-2xl bg-orange-600 hover:bg-orange-500 active:bg-orange-700 text-white font-black text-sm uppercase tracking-wider shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
             >
               <span>✅</span>
               <span>{saving ? 'Сохраняем...' : 'Сохранить изменения'}</span>

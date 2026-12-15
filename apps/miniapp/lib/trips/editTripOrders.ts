@@ -8,6 +8,7 @@ import {
   resolveKnownMasterCounterpartyId,
   cleanCounterpartySearchName,
   escapePostgrestValue,
+  validateTripOrderInput,
 } from '@saldacargo/shared';
 import { syncTripFinancials } from '@/lib/tripFinancials';
 import { syncStrictOrdersForTrip } from '@saldacargo/domain-service';
@@ -102,6 +103,44 @@ export async function executeEditTripOrders({
     }
     if (trip.lifecycle_status === 'approved') {
       return NextResponse.json({ error: 'Рейс уже одобрен администратором' }, { status: 403 });
+    }
+  }
+
+  // 1.0 Предварительная валидация заказов (до любых мутаций в БД)
+  if (payload.orders !== undefined) {
+    if (!Array.isArray(payload.orders) || payload.orders.length === 0) {
+      return NextResponse.json(
+        { error: 'Нельзя сохранить рейс без заказов: укажите клиента и сумму' },
+        { status: 400 },
+      );
+    }
+
+    const cpIdsToCheck = Array.from(
+      new Set(payload.orders.map((o) => o.counterparty_id).filter(Boolean)),
+    ) as string[];
+    const cpNameMap = new Map<string, string>();
+    if (cpIdsToCheck.length > 0) {
+      const { data: cps } = await (supabase.from('counterparties') as any)
+        .select('id, name')
+        .in('id', cpIdsToCheck);
+      (cps || []).forEach((c: any) => cpNameMap.set(c.id, c.name));
+    }
+
+    for (let i = 0; i < payload.orders.length; i++) {
+      const ord = payload.orders[i]!;
+      const cpName =
+        ord.counterparty_name?.trim() ||
+        (ord.counterparty_id ? cpNameMap.get(ord.counterparty_id) : undefined);
+      const validation = validateTripOrderInput({
+        counterpartyId: ord.counterparty_id,
+        counterpartyName: cpName,
+        amount: ord.amount,
+        description: ord.description,
+      });
+      if (!validation.valid) {
+        const prefix = payload.orders.length > 1 ? `Заказ #${i + 1}: ` : '';
+        return NextResponse.json({ error: `${prefix}${validation.error}` }, { status: 400 });
+      }
     }
   }
 

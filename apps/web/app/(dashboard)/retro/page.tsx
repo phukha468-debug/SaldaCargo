@@ -9,6 +9,7 @@ import { useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@saldacargo/ui';
 import { cn } from '@saldacargo/ui';
+import { isPrivateClientCounterparty, validateTripOrderInput } from '@saldacargo/shared';
 
 /* ─────────────────────────────────────────────────────────────────────────────
    1. LOADER SELECT DROPDOWN
@@ -429,9 +430,12 @@ function ClientSelectDropdown({ value, onChange, counterparties }: ClientSelectD
             </span>
             <div className="truncate">
               <span
-                className={cn('truncate', selectedCp ? 'font-bold text-slate-900' : 'font-medium')}
+                className={cn(
+                  'truncate',
+                  selectedCp ? 'font-bold text-slate-900' : 'font-semibold text-rose-600',
+                )}
               >
-                {selectedCp ? selectedCp.name : 'Частное лицо (разовый заказ)'}
+                {selectedCp ? selectedCp.name : 'Выберите клиента *'}
               </span>
               {selectedCp?.phone && (
                 <span className="text-[10px] text-slate-400 ml-1.5 font-normal">
@@ -935,7 +939,33 @@ export default function RetroPage() {
   const totalPayroll = totalDriverPay + totalLoaderPay;
   const estimatedProfit = totalRevenue - (totalPayroll + totalFuelExpenses);
 
+  const ordersValidationError = (() => {
+    if (!orders || orders.length === 0) {
+      return 'Добавьте хотя бы один заказ с клиентом и суммой';
+    }
+    for (let i = 0; i < orders.length; i++) {
+      const o = orders[i]!;
+      const cp = counterparties.find((c) => c.id === o.counterparty_id);
+      const res = validateTripOrderInput({
+        counterpartyId: o.counterparty_id,
+        counterpartyName: cp?.name,
+        amount: o.amount,
+        description: o.description,
+      });
+      if (!res.valid) {
+        return orders.length > 1
+          ? `Заказ #${i + 1}: ${res.error}`
+          : (res.error ?? 'Заполните обязательные поля заказа');
+      }
+    }
+    return null;
+  })();
+
   async function onSubmit(data: FormData) {
+    if (ordersValidationError) {
+      setError(ordersValidationError);
+      return;
+    }
     setSubmitting(true);
     setError('');
 
@@ -1369,17 +1399,41 @@ export default function RetroPage() {
                   </div>
 
                   {/* Description */}
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">
-                      Описание груза
-                    </label>
-                    <input
-                      type="text"
-                      {...register(`orders.${i}.description`)}
-                      placeholder="Например: Доставка мебели / Металлопрокат"
-                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-medium text-slate-800 bg-white focus:ring-2 focus:ring-sky-500 focus:outline-none"
-                    />
-                  </div>
+                  {(() => {
+                    const selectedCpObj = counterparties.find(
+                      (c) => c.id === watch(`orders.${i}.counterparty_id`),
+                    );
+                    const isPrivate = isPrivateClientCounterparty(selectedCpObj?.name);
+                    const descVal = watch(`orders.${i}.description`) || '';
+                    const needsComment = isPrivate && !descVal.trim();
+                    return (
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">
+                          Описание груза{' '}
+                          {isPrivate && (
+                            <span className="text-rose-600">
+                              * (обязательно для частного клиента)
+                            </span>
+                          )}
+                        </label>
+                        <input
+                          type="text"
+                          {...register(`orders.${i}.description`)}
+                          placeholder={
+                            isPrivate
+                              ? 'Кто клиент, что везём, адрес... (обязательно)'
+                              : 'Например: Доставка мебели / Металлопрокат'
+                          }
+                          className={cn(
+                            'w-full rounded-xl border px-3 py-2 text-xs font-medium text-slate-800 focus:ring-2 focus:ring-sky-500 focus:outline-none',
+                            needsComment
+                              ? 'border-rose-400 bg-rose-50/40'
+                              : 'border-slate-300 bg-white',
+                          )}
+                        />
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             ))}
@@ -1520,9 +1574,24 @@ export default function RetroPage() {
             Отмена
           </button>
 
-          <Button type="submit" size="hero" disabled={submitting} className="min-w-[240px]">
-            {submitting ? 'Сохраняем рейс...' : '💾 Сохранить и отправить в Ревью'}
-          </Button>
+          <div className="flex items-center gap-3">
+            {ordersValidationError && (
+              <span
+                className="text-xs font-bold text-rose-600 max-w-[280px] truncate"
+                title={ordersValidationError}
+              >
+                ⚠️ {ordersValidationError}
+              </span>
+            )}
+            <Button
+              type="submit"
+              size="hero"
+              disabled={submitting || Boolean(ordersValidationError)}
+              className="min-w-[240px]"
+            >
+              {submitting ? 'Сохраняем рейс...' : '💾 Сохранить и отправить в Ревью'}
+            </Button>
+          </div>
         </div>
       </form>
     </div>

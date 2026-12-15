@@ -952,6 +952,7 @@ export function CreatePrrModal({
             onClick={(e) => handleSubmit(e)}
             disabled={
               submitting ||
+              !selectedCounterpartyId ||
               (isInternal ? payroll.totalLoadersPay <= 0 : amount <= 0) ||
               selectedLoaders.length === 0 ||
               (!isTerritory && !isGeostroy && !description.trim())
@@ -959,6 +960,7 @@ export function CreatePrrModal({
             className={cn(
               'w-full py-3.5 rounded-2xl text-white font-black text-sm uppercase tracking-wider shadow-lg transition-all active:scale-[0.98]',
               submitting ||
+                !selectedCounterpartyId ||
                 (isInternal ? payroll.totalLoadersPay <= 0 : amount <= 0) ||
                 selectedLoaders.length === 0 ||
                 (!isTerritory && !isGeostroy && !description.trim())

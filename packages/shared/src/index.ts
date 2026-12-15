@@ -960,6 +960,75 @@ export function isInternalCounterparty(
 }
 
 /**
+ * Проверяет, является ли контрагент разовым частным клиентом («Частный клиент», «Частное лицо» и т.п.).
+ * Для частных клиентов комментарий/описание заказа обязателен, чтобы заказ был характеризован.
+ */
+export function isPrivateClientCounterparty(
+  cp: { name?: string | null; is_legal_entity?: boolean } | string | null | undefined,
+): boolean {
+  if (!cp) return false;
+  const name = typeof cp === 'string' ? cp : cp.name || '';
+  if (!name || typeof name !== 'string') return false;
+  return /частн/i.test(name.trim());
+}
+
+export interface TripOrderValidationInput {
+  counterpartyId?: string | null;
+  counterpartyName?: string | null;
+  amount?: string | number | null;
+  description?: string | null;
+}
+
+export interface TripOrderValidationResult {
+  valid: boolean;
+  field?: 'counterparty' | 'amount' | 'description';
+  error?: string;
+}
+
+/**
+ * Единая валидация заказа рейса (UI + API):
+ * 1. Клиент обязателен.
+ * 2. Сумма обязательна (> 0), кроме внутренних хоз. работ (isInternalCounterparty).
+ * 3. Для частного клиента обязателен комментарий/описание.
+ */
+export function validateTripOrderInput(
+  input: TripOrderValidationInput,
+  orgSettings?: OrganizationSettings,
+): TripOrderValidationResult {
+  const hasCounterparty = Boolean(input.counterpartyId?.trim() || input.counterpartyName?.trim());
+  if (!hasCounterparty) {
+    return {
+      valid: false,
+      field: 'counterparty',
+      error: 'Укажите клиента перед сохранением',
+    };
+  }
+
+  const isInternal = isInternalCounterparty(input.counterpartyName, orgSettings);
+  const parsedAmount =
+    typeof input.amount === 'number'
+      ? input.amount
+      : parseFloat(String(input.amount ?? '').replace(',', '.'));
+  if (!isInternal && (!Number.isFinite(parsedAmount) || parsedAmount <= 0)) {
+    return {
+      valid: false,
+      field: 'amount',
+      error: 'Укажите сумму заказа больше 0 ₽',
+    };
+  }
+
+  if (isPrivateClientCounterparty(input.counterpartyName) && !input.description?.trim()) {
+    return {
+      valid: false,
+      field: 'description',
+      error: 'Для частного клиента обязательно укажите комментарий (характеристику заказа)',
+    };
+  }
+
+  return { valid: true };
+}
+
+/**
  * Маска ввода даты: принимает пользовательский ввод и форматирует в "ДД.ММ.ГГГГ".
  */
 export function maskDateInput(val: string): string {

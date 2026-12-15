@@ -11,6 +11,7 @@ import {
   isInternalCounterparty,
   isDebtPaymentMethod,
   isStrictDocCounterparty,
+  validateTripOrderInput,
 } from '@saldacargo/shared';
 import { syncTripFinancials } from '@/lib/tripFinancials';
 
@@ -52,22 +53,24 @@ export async function POST(request: Request) {
     // 1. Проверка контрагента (запрет наличных, внутренние хоз. работы, обязательные поля)
     let paymentMethod = body.payment_method || 'cash';
     let isInternal = false;
+    let cpName: string | undefined;
     if (body.counterparty_id) {
       const { data: cp } = await (supabase.from('counterparties') as any)
         .select('name')
         .eq('id', body.counterparty_id)
         .maybeSingle();
 
-      isInternal = isInternalCounterparty(cp?.name);
+      cpName = cp?.name;
+      isInternal = isInternalCounterparty(cpName);
       if (isInternal) {
         paymentMethod = 'cash';
       } else {
-        const isNoCash = isNoCashCounterparty(cp?.name) || isStrictDocCounterparty(cp?.name);
+        const isNoCash = isNoCashCounterparty(cpName) || isStrictDocCounterparty(cpName);
         if (isNoCash && (paymentMethod === 'cash' || paymentMethod === 'qr')) {
           paymentMethod = 'bank_invoice';
         }
       }
-      if (isTerritoryCounterparty(cp?.name)) {
+      if (isTerritoryCounterparty(cpName)) {
         if (!body.description?.trim()) {
           return NextResponse.json(
             {
@@ -78,7 +81,7 @@ export async function POST(request: Request) {
           );
         }
       }
-      if (isGeostroyCounterparty(cp?.name)) {
+      if (isGeostroyCounterparty(cpName)) {
         if (!isGeostroyOrderValid(body.description)) {
           return NextResponse.json(
             {
@@ -89,6 +92,16 @@ export async function POST(request: Request) {
           );
         }
       }
+    }
+
+    const orderValidation = validateTripOrderInput({
+      counterpartyId: body.counterparty_id,
+      counterpartyName: cpName,
+      amount: body.amount,
+      description: body.description,
+    });
+    if (!orderValidation.valid) {
+      return NextResponse.json({ error: orderValidation.error }, { status: 400 });
     }
 
     let numAmount = Number(body.amount) || 0;

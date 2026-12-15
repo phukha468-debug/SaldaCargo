@@ -1,7 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireAuth } from '@/lib/auth';
-import { isInternalCounterparty, validateTripOdometer } from '@saldacargo/shared';
+import {
+  isInternalCounterparty,
+  validateTripOdometer,
+  validateTripOrderInput,
+} from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
 
 /** GET /api/trips — рейсы для ревью или истории */
@@ -25,10 +29,12 @@ export async function GET(request: Request) {
       .select(
         `
         id, trip_number, status, lifecycle_status, started_at, ended_at,
+        approved_by, approved_at,
         trip_type, odometer_start, odometer_end, driver_note, admin_note,
         asset:assets(id, short_name, reg_number, notes, asset_type:asset_types(code, name)),
         driver:users!trips_driver_id_fkey(id, name),
         loader:users!trips_loader_id_fkey(id, name),
+        approver:users!trips_approved_by_fkey(id, name),
         trip_orders(
           id, amount, driver_pay, loader_pay, loader2_pay,
           loader_id, loader2_id, description,
@@ -57,10 +63,12 @@ export async function GET(request: Request) {
     .select(
       `
       id, trip_number, status, lifecycle_status, started_at, ended_at,
+      approved_by, approved_at,
       trip_type, odometer_start, odometer_end, driver_note, admin_note,
       asset:assets(id, short_name, reg_number, notes, asset_type:asset_types(code, name)),
       driver:users!trips_driver_id_fkey(id, name),
       loader:users!trips_loader_id_fkey(id, name),
+      approver:users!trips_approved_by_fkey(id, name),
       trip_orders(
         id, amount, driver_pay, loader_pay, loader2_pay,
         loader_id, loader2_id, description,
@@ -154,6 +162,38 @@ export async function POST(request: Request) {
 
   const supabase = createAdminClient();
 
+  // Валидация заказов до создания рейса
+  if (!Array.isArray(body.orders) || body.orders.length === 0) {
+    return NextResponse.json(
+      { error: 'Добавьте хотя бы один заказ с клиентом и суммой' },
+      { status: 400 },
+    );
+  }
+
+  const cpIds = Array.from(
+    new Set(body.orders.map((o) => o.counterparty_id).filter(Boolean)),
+  ) as string[];
+  const cpMap = new Map<string, string>();
+  if (cpIds.length > 0) {
+    const { data: cps } = await supabase.from('counterparties').select('id, name').in('id', cpIds);
+    (cps || []).forEach((c: any) => cpMap.set(c.id, c.name));
+  }
+
+  for (let i = 0; i < body.orders.length; i++) {
+    const o = body.orders[i]!;
+    const cpName = o.counterparty_id ? cpMap.get(o.counterparty_id) : undefined;
+    const validation = validateTripOrderInput({
+      counterpartyId: o.counterparty_id,
+      counterpartyName: cpName,
+      amount: o.amount,
+      description: o.description,
+    });
+    if (!validation.valid) {
+      const prefix = body.orders.length > 1 ? `Заказ #${i + 1}: ` : '';
+      return NextResponse.json({ error: `${prefix}${validation.error}` }, { status: 400 });
+    }
+  }
+
   const loadersCount = (body.loader_id ? 1 : 0) + (body.loader2_id ? 1 : 0);
 
   // Валидация одометра
@@ -214,18 +254,6 @@ export async function POST(request: Request) {
 
   // Создаём заказы
   if (body.orders && body.orders.length > 0) {
-    const cpIds = Array.from(
-      new Set(body.orders.map((o) => o.counterparty_id).filter(Boolean)),
-    ) as string[];
-    const cpMap = new Map<string, string>();
-    if (cpIds.length > 0) {
-      const { data: cps } = await supabase
-        .from('counterparties')
-        .select('id, name')
-        .in('id', cpIds);
-      (cps || []).forEach((c: any) => cpMap.set(c.id, c.name));
-    }
-
     const ordersToInsert = body.orders.map((o) => {
       const isInternal = isInternalCounterparty(
         o.counterparty_id ? cpMap.get(o.counterparty_id) : undefined,

@@ -16,6 +16,8 @@ import {
   formatTerritoryDescription,
   isGeostroyCounterparty,
   formatGeostroyDescription,
+  isPrivateClientCounterparty,
+  validateTripOrderInput,
   maskDateInput,
   isValidDateString,
   getTodayDateString,
@@ -309,6 +311,10 @@ export default function AddOrderPage() {
     } else {
       const isDebt = data.payment_method === 'debt_cash';
       description = data.description?.trim() || '';
+      if (isPrivateClientCounterparty(selectedCounterparty) && !description) {
+        setError('Для частного клиента обязательно укажите комментарий (характеристику заказа)');
+        return;
+      }
       if (isDebt && !description) {
         description = `Долг: ${selectedCounterparty?.name || 'Клиент'}`;
       }
@@ -1151,33 +1157,36 @@ export default function AddOrderPage() {
         ) : (
           <div className="space-y-2">
             <label className="block text-[10px] font-bold uppercase tracking-widest pl-1 text-zinc-500">
-              {isDebt
-                ? '⏳ Комментарий к долгу (опционально)'
-                : selectedCounterparty?.name === 'Частный клиент'
-                  ? '📝 Примечание к заказу (холодильник, диван, адрес...)'
+              {isPrivateClientCounterparty(selectedCounterparty)
+                ? '📝 Примечание к заказу * (обязательно для частного клиента)'
+                : isDebt
+                  ? '⏳ Комментарий к долгу (опционально)'
                   : 'Примечание / Описание (опционально)'}
             </label>
             <input
               type="text"
               {...register('description')}
               placeholder={
-                isDebt
-                  ? 'Обещал заплатить в пятницу...'
-                  : selectedCounterparty?.name === 'Частный клиент'
-                    ? 'Детали заказа: холодильник, этаж, адрес...'
+                isPrivateClientCounterparty(selectedCounterparty)
+                  ? 'Детали заказа: кто клиент, холодильник, этаж, адрес... (обязательно)'
+                  : isDebt
+                    ? 'Обещал заплатить в пятницу...'
                     : 'Переезд, доставка плитки, детали...'
               }
               className={`w-full rounded-xl border-2 px-4 h-14 text-sm font-bold text-zinc-900 focus:outline-none transition-colors ${
-                isDebt
-                  ? 'border-rose-400 bg-rose-50/50 focus:border-rose-600'
-                  : selectedCounterparty?.name === 'Частный клиент'
-                    ? 'border-orange-300 bg-orange-50/20 focus:border-orange-500'
-                    : 'border-zinc-200 focus:border-orange-500'
+                isPrivateClientCounterparty(selectedCounterparty) &&
+                !(watch('description') || '').trim()
+                  ? 'border-rose-400 bg-rose-50/40 focus:border-rose-600'
+                  : isDebt
+                    ? 'border-rose-400 bg-rose-50/50 focus:border-rose-600'
+                    : isPrivateClientCounterparty(selectedCounterparty)
+                      ? 'border-orange-300 bg-orange-50/20 focus:border-orange-500'
+                      : 'border-zinc-200 focus:border-orange-500'
               }`}
             />
-            {selectedCounterparty?.name === 'Частный клиент' && (
-              <p className="text-[10px] font-medium text-zinc-400 pl-1">
-                Укажите детали груза, чтобы легко отличать заказы частных клиентов
+            {isPrivateClientCounterparty(selectedCounterparty) && (
+              <p className="text-[10px] font-bold text-rose-600 pl-1">
+                Обязательно укажите характеристику частного клиента или груза
               </p>
             )}
           </div>
@@ -1189,16 +1198,32 @@ export default function AddOrderPage() {
           </div>
         )}
 
-        <div className="fixed bottom-0 left-0 right-0 p-4 bg-white border-t-2 border-zinc-200 z-50 pb-[calc(env(safe-area-inset-bottom,0px)+16px)] shadow-lg">
-          <Button
-            type="submit"
-            size="hero"
-            disabled={submitting}
-            className="font-black uppercase tracking-widest"
-          >
-            {submitting ? 'Сохраняем...' : '✅ Добавить заказ'}
-          </Button>
-        </div>
+        {(() => {
+          const quickCheck = validateTripOrderInput({
+            counterpartyId: watch('counterparty_id'),
+            counterpartyName: selectedCounterparty?.name,
+            amount: watch('amount'),
+            description: isTerritory || isGeostroy ? 'ok' : watch('description'),
+          });
+          const blockReason = quickCheck.valid ? null : (quickCheck.error ?? null);
+          return (
+            <div className="fixed bottom-0 left-0 right-0 p-4 bg-white border-t-2 border-zinc-200 z-50 pb-[calc(env(safe-area-inset-bottom,0px)+16px)] shadow-lg space-y-1.5">
+              {blockReason && (
+                <div className="text-[11px] font-bold text-rose-600 text-center truncate">
+                  ⚠️ {blockReason}
+                </div>
+              )}
+              <Button
+                type="submit"
+                size="hero"
+                disabled={submitting || Boolean(blockReason)}
+                className="font-black uppercase tracking-widest"
+              >
+                {submitting ? 'Сохраняем...' : '✅ Добавить заказ'}
+              </Button>
+            </div>
+          );
+        })()}
       </form>
 
       {/* Выбор направления (Модалка) */}
