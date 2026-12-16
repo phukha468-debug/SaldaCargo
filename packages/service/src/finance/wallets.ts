@@ -90,6 +90,10 @@ export async function getWalletsSummary(
     let tbankAccountNum = '';
     let apiAuthorized = 0;
     let apiOtb = 0;
+    let persistedBankBalance: number | null = null;
+    let persistedBankOtb: number | null = null;
+    let persistedBankAuthorized = 0;
+    let persistedSyncedAt: string | null = null;
 
     try {
       const tbankIntegration = await getIntegrationConfig<TBankIntegrationCredentials>(
@@ -97,19 +101,40 @@ export async function getWalletsSummary(
         organizationId,
         'tbank',
       );
+      const rawConfig = (tbankIntegration.config ?? {}) as Record<string, unknown>;
+      if (typeof rawConfig.account_number === 'string' && rawConfig.account_number) {
+        tbankAccountNum = rawConfig.account_number;
+      }
+      if (
+        typeof rawConfig.last_synced_balance === 'number' &&
+        Number.isFinite(rawConfig.last_synced_balance)
+      ) {
+        persistedBankBalance = rawConfig.last_synced_balance;
+        persistedBankOtb =
+          typeof rawConfig.last_synced_otb === 'number' &&
+          Number.isFinite(rawConfig.last_synced_otb)
+            ? rawConfig.last_synced_otb
+            : rawConfig.last_synced_balance;
+        persistedBankAuthorized =
+          typeof rawConfig.last_synced_authorized === 'number' &&
+          Number.isFinite(rawConfig.last_synced_authorized)
+            ? rawConfig.last_synced_authorized
+            : 0;
+        persistedSyncedAt =
+          typeof rawConfig.last_synced_at === 'string' ? rawConfig.last_synced_at : null;
+      }
+
       if (tbankIntegration.isEnabled && tbankIntegration.credentials.token) {
         const syncPromise = syncTBankBalance(forceRefresh, {
           token: tbankIntegration.credentials.token,
           accountNumber:
             tbankIntegration.credentials.account_number ||
-            (typeof tbankIntegration.config.account_number === 'string'
-              ? tbankIntegration.config.account_number
-              : undefined),
+            (typeof rawConfig.account_number === 'string' ? rawConfig.account_number : undefined),
           cacheKey: organizationId,
           allowEnvFallback: false,
         });
         const timeoutPromise = new Promise<{ success: false; error: string }>((resolve) =>
-          setTimeout(() => resolve({ success: false, error: 'TBank timeout' }), 2500),
+          setTimeout(() => resolve({ success: false, error: 'TBank timeout' }), 5500),
         );
         const syncResult = await Promise.race([syncPromise, timeoutPromise]);
         if (syncResult.success && typeof syncResult.balance === 'number') {
@@ -117,7 +142,46 @@ export async function getWalletsSummary(
           apiAuthorized = syncResult.authorized ?? 0;
           apiOtb = syncResult.otb ?? syncResult.balance;
           isApiSynced = true;
-          tbankAccountNum = syncResult.accountNumber ?? '';
+          tbankAccountNum = syncResult.accountNumber ?? tbankAccountNum;
+
+          // Сохраняем последний успешный остаток в config интеграции, чтобы при сбое/таймауте API
+          // показывать последний реальный остаток Т-Банка, а не расчётный fallback по журналу.
+          const lastSavedMs = persistedSyncedAt ? Date.parse(persistedSyncedAt) : 0;
+          const balanceChanged =
+            persistedBankBalance === null || Math.abs(persistedBankBalance - apiBalance) >= 0.01;
+          const staleSnapshot = !Number.isFinite(lastSavedMs) || Date.now() - lastSavedMs > 60_000;
+          if (balanceChanged || staleSnapshot) {
+            const nextConfig: Record<string, unknown> = {
+              ...rawConfig,
+              ...(tbankAccountNum ? { account_number: tbankAccountNum } : {}),
+              last_synced_balance: apiBalance,
+              last_synced_otb: apiOtb,
+              last_synced_authorized: apiAuthorized,
+              last_synced_at: new Date().toISOString(),
+            };
+            try {
+              const table = supabase.from('organization_integrations') as any;
+              if (typeof table?.update === 'function') {
+                void Promise.resolve(
+                  table
+                    .update({
+                      config: nextConfig,
+                      updated_at: new Date().toISOString(),
+                    })
+                    .eq('organization_id', organizationId)
+                    .eq('provider', 'tbank'),
+                ).catch((persistErr: unknown) => {
+                  logger.warn(
+                    'Failed to persist TBank last_synced_balance',
+                    { module: 'wallets', organizationId },
+                    persistErr,
+                  );
+                });
+              }
+            } catch {
+              // ignore mock/read-only client errors
+            }
+          }
         }
       }
     } catch (err) {
@@ -259,7 +323,18 @@ export async function getWalletsSummary(
       .reduce((s, r) => s + parseFloat(r.amount ?? '0'), 0);
 
     const fallbackBankBalance = sumAmounts(bankOrders) + bankInWithoutOrders - sumAmounts(bankOut);
-    const bankBalance = apiBalance !== null ? apiBalance : fallbackBankBalance;
+    const bankBalance =
+      apiBalance !== null
+        ? apiBalance
+        : persistedBankBalance !== null
+          ? persistedBankBalance
+          : fallbackBankBalance;
+    const bankAvailable =
+      apiBalance !== null ? apiOtb : persistedBankOtb !== null ? persistedBankOtb : bankBalance;
+    const bankAuthorized = apiBalance !== null ? apiAuthorized : persistedBankAuthorized;
+    const bankSyncedAt = isApiSynced
+      ? new Date().toISOString()
+      : (persistedSyncedAt ?? new Date().toISOString());
 
     const cashBalance =
       baseCash +
@@ -281,10 +356,10 @@ export async function getWalletsSummary(
         id: ids.bankId,
         name: 'Расчётный счёт',
         balance: bankBalance.toFixed(2),
-        available: (apiBalance !== null ? apiOtb : bankBalance).toFixed(2),
-        authorized: apiAuthorized.toFixed(2),
+        available: bankAvailable.toFixed(2),
+        authorized: bankAuthorized.toFixed(2),
         api_synced: isApiSynced,
-        synced_at: new Date().toISOString(),
+        synced_at: bankSyncedAt,
         account_number: tbankAccountNum,
       },
       cash: { id: ids.cashId, name: 'Сейф (Наличные)', balance: cashBalance.toFixed(2) },

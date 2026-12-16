@@ -2,14 +2,12 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getVerifiedWebSession } from '@/lib/auth';
 import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
-import { syncTBankBalance } from '@/lib/tbank';
+import { getWalletsSummary } from '@saldacargo/domain-service';
 import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 
 const BANK_ID = '10000000-0000-0000-0000-000000000001';
-const CASH_ID = '10000000-0000-0000-0000-000000000002';
-const FUEL_CARD_ID = '10000000-0000-0000-0000-000000000004';
 const FALLBACK_ADMIN_USER_ID = 'f3ec66fd-57dc-5017-a8c1-ce12ffc34ead';
 
 const OBLIGATION_CATEGORY_MAP: Record<string, string> = {
@@ -113,48 +111,19 @@ export async function GET(request: Request) {
       '3d174f9f-34c2-4bc8-a3a9-d82f96f85bf6', // PAYROLL_MECHANIC
     ];
 
-    // 1. Автоматическая синхронизация остатка Т-Банка с защитой от тайм-аута
-    let apiBalance: number | null = null;
-    try {
-      const syncPromise = syncTBankBalance();
-      const timeoutPromise = new Promise<{ success: false; error: string }>((resolve) =>
-        setTimeout(() => resolve({ success: false, error: 'TBank timeout' }), 2500),
-      );
-      const syncResult = (await Promise.race([syncPromise, timeoutPromise])) as any;
-      if (syncResult?.success && typeof syncResult.balance === 'number') {
-        apiBalance = syncResult.balance;
-      }
-    } catch (e) {
-      console.error('TBank auto-sync in payment-calendar:', e);
-    }
+    const session = await getVerifiedWebSession();
+    const organizationId = session?.oid || DEFAULT_ORGANIZATION_ID;
 
-    // 2. Параллельно получаем транзакции счетов, кредиты, долг по ЗП, обязательства и переопределения
+    // 1. Единый расчёт остатков кошельков (Т-Банк Open API + сохранённый кэш + суточный аудит)
+    // и параллельная загрузка кредитов, долга по ЗП, обязательств и переопределений
     const [
-      { data: bankOrders },
-      { data: collections },
-      { data: txIn },
-      { data: txOut },
+      walletsSummary,
       { data: loansRes },
       { data: salaryPendingRes },
       { data: dbObligations, error: dbOblErr },
       { data: dbOverrides, error: dbOvrErr },
     ] = await Promise.all([
-      (supabase.from('trip_orders') as any)
-        .select('amount')
-        .in('payment_method', ['bank_invoice', 'qr'])
-        .eq('settlement_status', 'completed')
-        .eq('lifecycle_status', 'approved'),
-      (supabase.from('cash_collections') as any).select('amount'),
-      (supabase.from('transactions') as any)
-        .select('amount, to_wallet_id, trip_order_id')
-        .in('to_wallet_id', [BANK_ID, CASH_ID, FUEL_CARD_ID])
-        .eq('lifecycle_status', 'approved')
-        .eq('settlement_status', 'completed'),
-      (supabase.from('transactions') as any)
-        .select('amount, from_wallet_id')
-        .in('from_wallet_id', [BANK_ID, CASH_ID, FUEL_CARD_ID])
-        .eq('lifecycle_status', 'approved')
-        .eq('settlement_status', 'completed'),
+      getWalletsSummary(supabase, { organizationId }),
       (supabase.from('loans') as any).select('*').eq('is_active', true),
       (supabase.from('transactions') as any)
         .select('amount, description')
@@ -168,29 +137,9 @@ export async function GET(request: Request) {
       (supabase.from('payment_calendar_overrides') as any).select('*').eq('period', period),
     ]);
 
-    const sumRows = (rows: any[]) =>
-      (rows ?? []).reduce((s: number, r: any) => s + (parseFloat(r.amount ?? '0') || 0), 0);
-    const sumWhereRows = (rows: any[], key: string, val: string, excludeTripOrders = false) =>
-      (rows ?? [])
-        .filter((r: any) => r[key] === val && (!excludeTripOrders || !r.trip_order_id))
-        .reduce((s: number, r: any) => s + (parseFloat(r.amount ?? '0') || 0), 0);
-
-    const collectionsTotal = sumRows(collections ?? []);
-    const fallbackBankBalance =
-      sumRows(bankOrders ?? []) +
-      sumWhereRows(txIn ?? [], 'to_wallet_id', BANK_ID, true) -
-      sumWhereRows(txOut ?? [], 'from_wallet_id', BANK_ID);
-
-    const bankBalance = apiBalance !== null ? apiBalance : fallbackBankBalance;
-    const cashBalance =
-      collectionsTotal +
-      sumWhereRows(txIn ?? [], 'to_wallet_id', CASH_ID) -
-      sumWhereRows(txOut ?? [], 'from_wallet_id', CASH_ID);
-    const fuelBalance = Math.max(
-      0,
-      sumWhereRows(txIn ?? [], 'to_wallet_id', FUEL_CARD_ID) -
-        sumWhereRows(txOut ?? [], 'from_wallet_id', FUEL_CARD_ID),
-    );
+    const bankBalance = parseFloat(walletsSummary.bank.balance) || 0;
+    const cashBalance = parseFloat(walletsSummary.cash.balance) || 0;
+    const fuelBalance = parseFloat(walletsSummary.fuel_card.balance) || 0;
     const totalCash = bankBalance + cashBalance;
 
     const liveSalaryDebt = (salaryPendingRes ?? []).reduce((sum: number, tx: any) => {

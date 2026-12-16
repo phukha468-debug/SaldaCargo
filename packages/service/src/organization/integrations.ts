@@ -136,6 +136,23 @@ export async function getIntegrationConfig<
           { organizationId, provider },
           err,
         );
+        // Для Тенанта №1 при рассинхронизации ENCRYPTION_MASTER_KEY в окружении
+        // безопасно откатываемся на env-переменные, сохраняя config из БД (например, last_synced_balance).
+        if (organizationId === DEFAULT_ORGANIZATION_ID) {
+          const envFallback = getTenant1EnvFallback(provider);
+          if (envFallback) {
+            return {
+              provider,
+              isEnabled: true,
+              source: 'env_fallback',
+              config: {
+                ...envFallback.config,
+                ...((data.config ?? {}) as Record<string, unknown>),
+              } as TConfig,
+              credentials: envFallback.credentials as TCredentials,
+            };
+          }
+        }
         return {
           provider,
           isEnabled: false,

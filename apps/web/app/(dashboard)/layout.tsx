@@ -325,12 +325,17 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                   <div className="flex items-center gap-1.5">
                     <span className="text-sky-400 font-bold">Банк:</span>{' '}
                     <span>{bankNum.toLocaleString('ru-RU')} ₽</span>
-                    {wallets?.bank?.api_synced && (
+                    {wallets?.bank?.api_synced ? (
                       <span
                         className="inline-block w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse"
                         title="Синхронизировано по API банка"
                       />
-                    )}
+                    ) : wallets?.bank ? (
+                      <span
+                        className="inline-block w-1.5 h-1.5 rounded-full bg-amber-400"
+                        title="API банка не ответил — показан последний сохранённый остаток. Нажмите обновить."
+                      />
+                    ) : null}
                   </div>
                   <div
                     onClick={() => setIsSafeAdjustOpen(true)}
