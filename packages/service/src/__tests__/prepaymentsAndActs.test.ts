@@ -7,6 +7,7 @@ import {
   createServiceAct,
   formatActDateLongRu,
   generateServiceActHtml,
+  getCombinedServiceActPrintPayload,
   patchServiceAct,
   rublesInWords,
   suggestNextActNumber,
@@ -70,6 +71,19 @@ function createInMemorySupabase(state: MockDbState): SupabaseClient {
         },
         neq(col: string, val: unknown) {
           filters.push((r) => r[col] !== val);
+          return builder;
+        },
+        in(col: string, vals: unknown[]) {
+          filters.push((r) => vals.includes(r[col]));
+          return builder;
+        },
+        order() {
+          return builder;
+        },
+        contains() {
+          return builder;
+        },
+        limit() {
           return builder;
         },
         insert(payload: Record<string, unknown>) {
@@ -314,5 +328,150 @@ describe('Prepayments, deduction acts (1 trip = 1 Act & Act without trip) and pr
     expect(html).toContain('class="brand-van-svg"');
     expect(html).toContain('print-color-adjust: exact');
     expect(html).not.toContain('business.tbank.ru');
+  });
+
+  it('renders multi-row combined A4 HTML document with summed total in words', () => {
+    const html = generateServiceActHtml({
+      actNumber: '22, 23',
+      actDate: '2026-12-16',
+      executor: {
+        name: 'ИП ТЕСТОВ',
+        inn: '660000000000',
+        brandTitle: 'ГРУЗОПЕРЕВОЗКИ',
+      },
+      customer: {
+        name: 'ООО "СтройСтальПроект"',
+        inn: '7805747616',
+      },
+      serviceTitle: 'Первая строка',
+      quantity: 1,
+      unit: 'Рейс',
+      vatLabel: 'Без НДС',
+      unitPrice: '8750.00',
+      totalAmount: '25750.00',
+      items: [
+        {
+          serviceTitle: 'Екатеринбург-верхняя салда',
+          quantity: 1,
+          unit: 'Рейс',
+          vatLabel: 'Без НДС',
+          unitPrice: '17000.00',
+          totalAmount: '17000.00',
+        },
+        {
+          serviceTitle: 'Транспортные услуги по маршруту (Кабель со стройки 3к и грузчики)',
+          quantity: 1,
+          unit: 'Рейс',
+          vatLabel: 'Без НДС',
+          unitPrice: '8750.00',
+          totalAmount: '8750.00',
+        },
+      ],
+    });
+
+    expect(html).toContain('Акт № 22, 23 от 16 декабря 2026 г.');
+    expect(html).toContain('<td class="col-num">1</td>');
+    expect(html).toContain('<td class="col-num">2</td>');
+    expect(html).toContain('Екатеринбург-верхняя салда');
+    expect(html).toContain('Кабель со стройки 3к и грузчики');
+    expect(html).toContain('25\u00a0750,00');
+    expect(html).toContain('Двадцать пять тысяч семьсот пятьдесят рублей');
+  });
+
+  it('builds combined print payload for same counterparty and rejects mixed counterparties', async () => {
+    const OTHER_CP_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const state: MockDbState = {
+      counterparties: [
+        { id: CP_ID, organization_id: ORG_ID, name: 'ООО Клиент 1' },
+        { id: OTHER_CP_ID, organization_id: ORG_ID, name: 'ООО Клиент 2' },
+      ],
+      prepayments: [],
+      acts: [
+        {
+          id: 'act-2',
+          organization_id: ORG_ID,
+          counterparty_id: CP_ID,
+          legal_entity_id: null,
+          act_number: '23',
+          act_date: '2026-12-16',
+          service_title: 'Услуга 2',
+          quantity: 1,
+          unit: 'Рейс',
+          vat_label: 'Без НДС',
+          unit_price: '8750.00',
+          total_amount: '8750.00',
+          trip_order_id: null,
+          manual_receivable_id: null,
+          notes: null,
+          lifecycle_status: 'approved',
+          created_at: '2026-12-16T10:00:00.000Z',
+        },
+        {
+          id: 'act-1',
+          organization_id: ORG_ID,
+          counterparty_id: CP_ID,
+          legal_entity_id: null,
+          act_number: '22',
+          act_date: '2026-12-15',
+          service_title: 'Услуга 1',
+          quantity: 1,
+          unit: 'Рейс',
+          vat_label: 'Без НДС',
+          unit_price: '17000.00',
+          total_amount: '17000.00',
+          trip_order_id: null,
+          manual_receivable_id: null,
+          notes: null,
+          lifecycle_status: 'approved',
+          created_at: '2026-12-15T10:00:00.000Z',
+        },
+        {
+          id: 'act-other-cp',
+          organization_id: ORG_ID,
+          counterparty_id: OTHER_CP_ID,
+          legal_entity_id: null,
+          act_number: '24',
+          act_date: '2026-12-16',
+          service_title: 'Чужой клиент',
+          quantity: 1,
+          unit: 'Рейс',
+          vat_label: 'Без НДС',
+          unit_price: '4000.00',
+          total_amount: '4000.00',
+          trip_order_id: null,
+          manual_receivable_id: null,
+          notes: null,
+          lifecycle_status: 'approved',
+          created_at: '2026-12-16T11:00:00.000Z',
+        },
+      ],
+      presets: [],
+      tripOrders: [],
+      transactionsInserted: 0,
+    };
+    const supabase = createInMemorySupabase(state);
+
+    const payload = await getCombinedServiceActPrintPayload(supabase, ORG_ID, ['act-2', 'act-1'], {
+      actNumber: '22-23',
+      actDate: '2026-12-16',
+    });
+
+    expect(payload.actNumber).toBe('22-23');
+    expect(payload.actDate).toBe('2026-12-16');
+    expect(payload.totalAmount).toBe('25750.00');
+    expect(payload.items).toHaveLength(2);
+    // Хронологический порядок: сначала 2026-12-15 (act-1), потом 2026-12-16 (act-2)
+    expect(payload.items?.[0]?.serviceTitle).toBe('Услуга 1');
+    expect(payload.items?.[1]?.serviceTitle).toBe('Услуга 2');
+
+    // Нельзя смешивать акты разных контрагентов
+    await expect(
+      getCombinedServiceActPrintPayload(supabase, ORG_ID, ['act-1', 'act-other-cp']),
+    ).rejects.toThrow(/одного контрагента/);
+
+    // Изоляция чужой организации
+    await expect(
+      getCombinedServiceActPrintPayload(supabase, OTHER_ORG_ID, ['act-1', 'act-2']),
+    ).rejects.toThrow(/не найдены/);
   });
 });

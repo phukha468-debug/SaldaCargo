@@ -15,7 +15,10 @@ import {
   type CreateServicePresetInput,
   type PatchServiceActInput,
 } from '@saldacargo/shared';
-import type { ServiceActPrintInput } from '../documents/serviceActHtmlGenerator';
+import type {
+  ServiceActLineItem,
+  ServiceActPrintInput,
+} from '../documents/serviceActHtmlGenerator';
 
 export {
   createPrepaymentSchema,
@@ -1112,5 +1115,141 @@ export async function getServiceActPrintPayload(
     vatLabel: act.vat_label,
     unitPrice: toNormalizedMoneyString(act.unit_price),
     totalAmount: toNormalizedMoneyString(act.total_amount),
+  };
+}
+
+export interface CombinedServiceActPrintOptions {
+  actNumber?: string;
+  actDate?: string; // YYYY-MM-DD
+}
+
+/**
+ * Формирует payload для сводной печати нескольких Актов одного контрагента в один A4-документ.
+ * Исходные записи в БД и баланс предоплаты не изменяются.
+ */
+export async function getCombinedServiceActPrintPayload(
+  supabase: SupabaseClient,
+  organizationId: string,
+  actIds: readonly string[],
+  options?: CombinedServiceActPrintOptions,
+): Promise<ServiceActPrintInput> {
+  const uniqueIds = Array.from(new Set(actIds.map((id) => id.trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    throw new ApiError(400, 'Выберите хотя бы один Акт для объединения');
+  }
+
+  const { data: actsData, error: actsErr } = await supabase
+    .from('service_acts')
+    .select('*')
+    .eq('organization_id', organizationId)
+    .neq('lifecycle_status', 'cancelled')
+    .in('id', uniqueIds);
+
+  if (actsErr) {
+    throw new ApiError(500, actsErr.message);
+  }
+
+  const acts = (actsData ?? []) as RawServiceActRow[];
+  if (acts.length === 0) {
+    throw new ApiError(404, 'Акты не найдены');
+  }
+
+  const counterpartyIds = new Set(acts.map((a) => a.counterparty_id));
+  if (counterpartyIds.size > 1) {
+    throw new ApiError(400, 'Можно объединять только Акты одного контрагента');
+  }
+
+  // Хронологический порядок строк (от старых к новым)
+  acts.sort((a, b) => {
+    const dateCmp = a.act_date.localeCompare(b.act_date);
+    if (dateCmp !== 0) return dateCmp;
+    const createdCmp = a.created_at.localeCompare(b.created_at);
+    if (createdCmp !== 0) return createdCmp;
+    return a.act_number.localeCompare(b.act_number, 'ru', { numeric: true });
+  });
+
+  const firstAct = acts[0]!;
+  const lastAct = acts[acts.length - 1]!;
+  const preferredLegalEntityId = acts.find((a) => a.legal_entity_id)?.legal_entity_id ?? null;
+
+  const [{ data: orgData }, { data: cpData }, { data: legalList }, { data: ownerData }] =
+    await Promise.all([
+      supabase
+        .from('organizations')
+        .select('name, inn, settings')
+        .eq('id', organizationId)
+        .maybeSingle(),
+      supabase
+        .from('counterparties')
+        .select('id, name, inn, kpp, legal_address')
+        .eq('id', firstAct.counterparty_id)
+        .eq('organization_id', organizationId)
+        .maybeSingle(),
+      supabase
+        .from('legal_entities')
+        .select('id, name, inn, kpp, legal_address, is_active')
+        .eq('organization_id', organizationId)
+        .order('created_at', { ascending: true }),
+      supabase
+        .from('users')
+        .select('phone, default_organization_id')
+        .eq('default_organization_id', organizationId)
+        .contains('roles', ['owner'])
+        .limit(1)
+        .maybeSingle(),
+    ]);
+
+  const legalEntities = (legalList ?? []) as RawLegalEntityRow[];
+  const chosenLegal =
+    (preferredLegalEntityId
+      ? legalEntities.find((le) => le.id === preferredLegalEntityId)
+      : undefined) ??
+    legalEntities.find((le) => le.is_active !== false) ??
+    legalEntities[0];
+
+  const orgRecord = orgData as { name?: string; inn?: string | null; settings?: unknown } | null;
+  const cp = cpData as RawCounterpartyRow | null;
+  const ownerPhone = (ownerData as { phone?: string | null } | null)?.phone ?? null;
+
+  const items: ServiceActLineItem[] = acts.map((act) => ({
+    serviceTitle: act.service_title,
+    quantity: Number(act.quantity) || 1,
+    unit: act.unit,
+    vatLabel: act.vat_label,
+    unitPrice: toNormalizedMoneyString(act.unit_price),
+    totalAmount: toNormalizedMoneyString(act.total_amount),
+  }));
+
+  const totalKopeks = items.reduce((acc, item) => acc + parseMoneyToKopeks(item.totalAmount), 0);
+  const totalAmount = formatKopeksToMoney(totalKopeks);
+
+  const combinedActNumber = options?.actNumber?.trim() || acts.map((a) => a.act_number).join(', ');
+  const combinedActDate = options?.actDate?.trim() || lastAct.act_date;
+
+  return {
+    actNumber: combinedActNumber,
+    actDate: combinedActDate,
+    executor: {
+      name: chosenLegal?.name || orgRecord?.name || 'Организация',
+      inn: chosenLegal?.inn ?? orgRecord?.inn ?? null,
+      kpp: chosenLegal?.kpp ?? null,
+      legalAddress: chosenLegal?.legal_address ?? null,
+      phone: ownerPhone,
+      logoUrl: null,
+      brandTitle: 'ГРУЗОПЕРЕВОЗКИ',
+    },
+    customer: {
+      name: cp?.name || 'Заказчик',
+      inn: cp?.inn ?? null,
+      kpp: cp?.kpp ?? null,
+      legalAddress: cp?.legal_address ?? null,
+    },
+    serviceTitle: firstAct.service_title,
+    quantity: Number(firstAct.quantity) || 1,
+    unit: firstAct.unit,
+    vatLabel: firstAct.vat_label,
+    unitPrice: toNormalizedMoneyString(firstAct.unit_price),
+    totalAmount,
+    items,
   };
 }

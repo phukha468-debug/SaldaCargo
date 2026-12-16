@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Money } from '@saldacargo/ui';
 import { formatDate, parseMoneyToKopeks, formatKopeksToMoney } from '@saldacargo/shared';
@@ -46,6 +46,14 @@ type CancelModalState = {
   reason: string;
 };
 
+type CombinedActModalState = {
+  counterpartyId: string;
+  counterpartyName: string;
+  acts: ServiceActRecord[];
+  actNumber: string;
+  actDate: string;
+};
+
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -55,6 +63,33 @@ function formatSignedMoney(kopeks: number): string {
   return formatKopeksToMoney(kopeks);
 }
 
+function formatRequestError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+    return 'Нет связи с сервером (Failed to fetch). Проверьте интернет или обновите страницу и повторите попытку.';
+  }
+  return msg;
+}
+
+async function parseJsonResponse<T extends { error?: string }>(
+  res: Response,
+  fallbackError: string,
+): Promise<T> {
+  const text = await res.text();
+  let json: T | null = null;
+  if (text) {
+    try {
+      json = JSON.parse(text) as T;
+    } catch {
+      // Не-JSON ответ (например, HTML 502/504 от прокси)
+    }
+  }
+  if (!res.ok) {
+    throw new Error(json?.error || `${fallbackError} (HTTP ${res.status})`);
+  }
+  return (json ?? ({} as T)) as T;
+}
+
 export function PrepaymentsPanel() {
   const queryClient = useQueryClient();
   const [expandedCps, setExpandedCps] = useState<Record<string, boolean>>({});
@@ -62,11 +97,14 @@ export function PrepaymentsPanel() {
   const [depositModal, setDepositModal] = useState<DepositModalState | null>(null);
   const [actModal, setActModal] = useState<ActModalState | null>(null);
   const [cancelModal, setCancelModal] = useState<CancelModalState | null>(null);
+  const [combinedModal, setCombinedModal] = useState<CombinedActModalState | null>(null);
+  const [selectedActsByCp, setSelectedActsByCp] = useState<Record<string, string[]>>({});
   const [presetFormCpId, setPresetFormCpId] = useState<string | null>(null);
   const [newPresetTitle, setNewPresetTitle] = useState('');
   const [newPresetPrice, setNewPresetPrice] = useState('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const instantIdempKeysRef = useRef<Record<string, string>>({});
 
   const { data, isLoading, isError } = useQuery<PrepaymentsOverviewResult>({
     queryKey: ['prepayments-overview'],
@@ -170,6 +208,56 @@ export function PrepaymentsPanel() {
     });
   }
 
+  function toggleActSelection(cpId: string, actId: string) {
+    setSelectedActsByCp((prev) => {
+      const current = prev[cpId] ?? [];
+      const exists = current.includes(actId);
+      const next = exists ? current.filter((id) => id !== actId) : [...current, actId];
+      return { ...prev, [cpId]: next };
+    });
+  }
+
+  function clearActSelection(cpId: string) {
+    setSelectedActsByCp((prev) => ({ ...prev, [cpId]: [] }));
+  }
+
+  function openCombinedActModal(summary: CounterpartyPrepaymentSummary) {
+    const selectedIds = new Set(selectedActsByCp[summary.counterparty_id] ?? []);
+    const chosenActs = summary.acts
+      .filter((a) => selectedIds.has(a.id))
+      .sort((a, b) => {
+        const d = a.act_date.localeCompare(b.act_date);
+        if (d !== 0) return d;
+        return a.act_number.localeCompare(b.act_number, 'ru', { numeric: true });
+      });
+    if (chosenActs.length < 2) return;
+
+    const latestDate = chosenActs[chosenActs.length - 1]?.act_date || todayIso();
+    const defaultNumber = chosenActs.map((a) => a.act_number).join(', ');
+    setErrorMsg(null);
+    setCombinedModal({
+      counterpartyId: summary.counterparty_id,
+      counterpartyName: summary.counterparty_name,
+      acts: chosenActs,
+      actNumber: defaultNumber,
+      actDate: latestDate,
+    });
+  }
+
+  function handleOpenCombinedPrint(e: React.FormEvent) {
+    e.preventDefault();
+    if (!combinedModal || combinedModal.acts.length === 0) return;
+    const params = new URLSearchParams();
+    params.set('ids', combinedModal.acts.map((a) => a.id).join(','));
+    if (combinedModal.actNumber.trim()) params.set('actNumber', combinedModal.actNumber.trim());
+    if (combinedModal.actDate.trim()) params.set('actDate', combinedModal.actDate.trim());
+    window.open(
+      `/api/prepayments/acts/print-combined?${params.toString()}`,
+      '_blank',
+      'noopener,noreferrer',
+    );
+  }
+
   // Мгновенный выпуск Акта в 1 клик по правилу «1 рейс = 1 Акт»
   async function handleInstantIssueTripAct(
     summary: CounterpartyPrepaymentSummary,
@@ -179,6 +267,8 @@ export function PrepaymentsPanel() {
     const lockKey = `instant-${trip.id}`;
     setBusyKey(lockKey);
     setErrorMsg(null);
+    const idempotencyKey = instantIdempKeysRef.current[trip.id] ?? crypto.randomUUID();
+    instantIdempKeysRef.current[trip.id] = idempotencyKey;
     try {
       const res = await fetch('/api/prepayments/acts', {
         method: 'POST',
@@ -195,17 +285,20 @@ export function PrepaymentsPanel() {
           unit_price: trip.amount,
           trip_order_id: trip.source_kind === 'trip_order' ? trip.id : null,
           manual_receivable_id: trip.source_kind === 'manual_receivable' ? trip.id : null,
-          idempotency_key: crypto.randomUUID(),
+          idempotency_key: idempotencyKey,
         }),
       });
-      const json = (await res.json()) as { act?: ServiceActRecord; error?: string };
-      if (!res.ok) throw new Error(json.error || 'Не удалось выпустить Акт');
+      const json = await parseJsonResponse<{ act?: ServiceActRecord; error?: string }>(
+        res,
+        'Не удалось выпустить Акт',
+      );
+      delete instantIdempKeysRef.current[trip.id];
       await refreshAll();
       if (json.act?.id) {
         window.open(`/api/prepayments/acts/${json.act.id}/print`, '_blank', 'noopener,noreferrer');
       }
     } catch (e: unknown) {
-      setErrorMsg(e instanceof Error ? e.message : String(e));
+      setErrorMsg(formatRequestError(e));
     } finally {
       setBusyKey(null);
     }
@@ -230,12 +323,11 @@ export function PrepaymentsPanel() {
           idempotency_key: depositModal.idempotencyKey,
         }),
       });
-      const json = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(json.error || 'Ошибка сохранения предоплаты');
+      await parseJsonResponse<{ error?: string }>(res, 'Ошибка сохранения предоплаты');
       setDepositModal(null);
       await refreshAll();
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(formatRequestError(err));
     } finally {
       setBusyKey(null);
     }
@@ -265,8 +357,10 @@ export function PrepaymentsPanel() {
             unit_price: cleanPrice,
           }),
         });
-        const json = (await res.json()) as { act?: ServiceActRecord; error?: string };
-        if (!res.ok) throw new Error(json.error || 'Ошибка обновления Акта');
+        const json = await parseJsonResponse<{ act?: ServiceActRecord; error?: string }>(
+          res,
+          'Ошибка обновления Акта',
+        );
         const updatedId = json.act?.id || actModal.editActId;
         setActModal(null);
         await refreshAll();
@@ -295,15 +389,17 @@ export function PrepaymentsPanel() {
           idempotency_key: actModal.idempotencyKey,
         }),
       });
-      const json = (await res.json()) as { act?: ServiceActRecord; error?: string };
-      if (!res.ok) throw new Error(json.error || 'Ошибка выпуска Акта');
+      const json = await parseJsonResponse<{ act?: ServiceActRecord; error?: string }>(
+        res,
+        'Ошибка выпуска Акта',
+      );
       setActModal(null);
       await refreshAll();
       if (openPrintAfter && json.act?.id) {
         window.open(`/api/prepayments/acts/${json.act.id}/print`, '_blank', 'noopener,noreferrer');
       }
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(formatRequestError(err));
     } finally {
       setBusyKey(null);
     }
@@ -329,12 +425,11 @@ export function PrepaymentsPanel() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const json = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(json.error || 'Ошибка отмены');
+      await parseJsonResponse<{ error?: string }>(res, 'Ошибка отмены');
       setCancelModal(null);
       await refreshAll();
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(formatRequestError(err));
     } finally {
       setBusyKey(null);
     }
@@ -686,80 +781,147 @@ export function PrepaymentsPanel() {
                         очереди выше.
                       </div>
                     ) : (
-                      <div className="divide-y divide-slate-100">
-                        {summary.acts.map((act) => {
-                          const afterBal = chronologicalBalances.get(act.id);
+                      <div>
+                        {(() => {
+                          const existingActIds = new Set(summary.acts.map((a) => a.id));
+                          const selectedIds = (
+                            selectedActsByCp[summary.counterparty_id] ?? []
+                          ).filter((id) => existingActIds.has(id));
+                          if (selectedIds.length === 0) return null;
+                          const selectedTotalKop = summary.acts
+                            .filter((a) => selectedIds.includes(a.id))
+                            .reduce((sum, a) => sum + parseMoneyToKopeks(a.total_amount), 0);
                           return (
-                            <div
-                              key={act.id}
-                              className="px-4 py-2 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs hover:bg-slate-50 transition"
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <span className="font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-800 shrink-0">
-                                  Акт №{act.act_number}
+                            <div className="px-4 py-1.5 bg-indigo-50/80 border-b border-indigo-200/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div className="flex items-center gap-2 text-indigo-900 font-semibold">
+                                <span>
+                                  Выбрано актов: <strong>{selectedIds.length}</strong>
                                 </span>
-                                <span className="font-mono text-slate-500 shrink-0">
-                                  {formatDate(act.act_date)}
+                                <span className="text-indigo-300">·</span>
+                                <span>
+                                  Сумма:{' '}
+                                  <strong>
+                                    <Money amount={formatSignedMoney(selectedTotalKop)} />
+                                  </strong>
                                 </span>
-                                <span
-                                  className="font-medium text-slate-900 truncate"
-                                  title={act.service_title}
-                                >
-                                  {act.service_title}
-                                </span>
-                              </div>
-
-                              <div className="flex items-center gap-2 shrink-0 ml-auto">
-                                <span className="px-2 py-0.5 rounded border border-slate-200 text-slate-500 hidden md:inline">
-                                  {act.trip_number
-                                    ? `Рейс #${act.trip_number}`
-                                    : act.trip_order_id
-                                      ? 'По рейсу'
-                                      : 'Без рейса'}
-                                </span>
-                                <span className="font-bold text-slate-900">
-                                  −<Money amount={act.total_amount} />
-                                </span>
-                                {afterBal && (
-                                  <span className="font-mono text-slate-400 hidden xl:inline w-32 text-right">
-                                    ост. <Money amount={afterBal} />
+                                {selectedIds.length < 2 && (
+                                  <span className="text-[11px] text-indigo-600 hidden sm:inline">
+                                    (отметьте ещё акт для объединения)
                                   </span>
                                 )}
-                                <a
-                                  href={`/api/prepayments/acts/${act.id}/print`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-700 text-white font-bold transition"
-                                >
-                                  Печать / PDF
-                                </a>
+                              </div>
+                              <div className="flex items-center gap-2 ml-auto">
                                 <button
                                   type="button"
-                                  onClick={() => openEditActModal(act)}
-                                  className="px-2 py-1 rounded-md border border-slate-200 hover:bg-slate-100 text-slate-600 font-semibold cursor-pointer"
-                                  title="Изменить переменные поля акта"
+                                  onClick={() => clearActSelection(summary.counterparty_id)}
+                                  className="px-2 py-1 rounded-md border border-indigo-200 bg-white hover:bg-indigo-100/60 text-indigo-700 font-semibold cursor-pointer"
                                 >
-                                  Изм.
+                                  Сбросить
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    setCancelModal({
-                                      kind: 'act',
-                                      id: act.id,
-                                      label: `Акт №${act.act_number} на ${act.total_amount} ₽`,
-                                      reason: '',
-                                    })
-                                  }
-                                  className="px-2 py-1 rounded-md border border-slate-200 hover:bg-rose-50 hover:text-rose-700 text-slate-400 font-bold cursor-pointer"
-                                  title="Отменить акт (вернуть сумму в остаток предоплаты)"
+                                  disabled={selectedIds.length < 2}
+                                  onClick={() => openCombinedActModal(summary)}
+                                  className="px-3 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
-                                  ✕
+                                  Объединить в 1 Акт ({selectedIds.length})
                                 </button>
                               </div>
                             </div>
                           );
-                        })}
+                        })()}
+
+                        <div className="divide-y divide-slate-100">
+                          {summary.acts.map((act) => {
+                            const afterBal = chronologicalBalances.get(act.id);
+                            const isChecked = (
+                              selectedActsByCp[summary.counterparty_id] ?? []
+                            ).includes(act.id);
+                            return (
+                              <div
+                                key={act.id}
+                                className={`px-4 py-2 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs transition ${
+                                  isChecked ? 'bg-indigo-50/50' : 'hover:bg-slate-50'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  {summary.acts.length >= 2 && (
+                                    <input
+                                      type="checkbox"
+                                      checked={isChecked}
+                                      onChange={() =>
+                                        toggleActSelection(summary.counterparty_id, act.id)
+                                      }
+                                      title="Отметить для объединения в сводный Акт"
+                                      className="w-3.5 h-3.5 accent-indigo-600 cursor-pointer shrink-0"
+                                    />
+                                  )}
+                                  <span className="font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-800 shrink-0">
+                                    Акт №{act.act_number}
+                                  </span>
+                                  <span className="font-mono text-slate-500 shrink-0">
+                                    {formatDate(act.act_date)}
+                                  </span>
+                                  <span
+                                    className="font-medium text-slate-900 truncate"
+                                    title={act.service_title}
+                                  >
+                                    {act.service_title}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-2 shrink-0 ml-auto">
+                                  <span className="px-2 py-0.5 rounded border border-slate-200 text-slate-500 hidden md:inline">
+                                    {act.trip_number
+                                      ? `Рейс #${act.trip_number}`
+                                      : act.trip_order_id
+                                        ? 'По рейсу'
+                                        : 'Без рейса'}
+                                  </span>
+                                  <span className="font-bold text-slate-900">
+                                    −<Money amount={act.total_amount} />
+                                  </span>
+                                  {afterBal && (
+                                    <span className="font-mono text-slate-400 hidden xl:inline w-32 text-right">
+                                      ост. <Money amount={afterBal} />
+                                    </span>
+                                  )}
+                                  <a
+                                    href={`/api/prepayments/acts/${act.id}/print`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-700 text-white font-bold transition"
+                                  >
+                                    Печать / PDF
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditActModal(act)}
+                                    className="px-2 py-1 rounded-md border border-slate-200 hover:bg-slate-100 text-slate-600 font-semibold cursor-pointer"
+                                    title="Изменить переменные поля акта"
+                                  >
+                                    Изм.
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCancelModal({
+                                        kind: 'act',
+                                        id: act.id,
+                                        label: `Акт №${act.act_number} на ${act.total_amount} ₽`,
+                                        reason: '',
+                                      })
+                                    }
+                                    className="px-2 py-1 rounded-md border border-slate-200 hover:bg-rose-50 hover:text-rose-700 text-slate-400 font-bold cursor-pointer"
+                                    title="Отменить акт (вернуть сумму в остаток предоплаты)"
+                                  >
+                                    ✕
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
 
@@ -940,6 +1102,12 @@ export function PrepaymentsPanel() {
               </button>
             </div>
 
+            {errorMsg && (
+              <div className="bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 text-xs text-rose-700 font-semibold">
+                {errorMsg}
+              </div>
+            )}
+
             <div>
               <label className="block font-bold text-slate-600 mb-1">Контрагент (Заказчик)</label>
               <select
@@ -1052,6 +1220,12 @@ export function PrepaymentsPanel() {
                 ✕
               </button>
             </div>
+
+            {errorMsg && (
+              <div className="bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 text-xs text-rose-700 font-semibold">
+                {errorMsg}
+              </div>
+            )}
 
             {/* Плашка неизменяемой статики шаблона */}
             <div className="bg-slate-100 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
@@ -1255,6 +1429,11 @@ export function PrepaymentsPanel() {
             className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5 space-y-3 text-xs"
           >
             <h2 className="text-sm font-black text-slate-900">Подтверждение отмены</h2>
+            {errorMsg && (
+              <div className="bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 text-xs text-rose-700 font-semibold">
+                {errorMsg}
+              </div>
+            )}
             <p className="text-slate-600">
               Будет отменено: <strong>{cancelModal.label}</strong>.
               {cancelModal.kind === 'act' &&
@@ -1287,6 +1466,134 @@ export function PrepaymentsPanel() {
               >
                 Отменить запись
               </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* МОДАЛКА 4: Сводная печать нескольких Актов в 1 общий Акт */}
+      {combinedModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleOpenCombinedPrint}
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-xl p-5 space-y-3 text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <h2 className="text-sm font-black text-slate-900">
+                  Объединить акты в 1 документ ({combinedModal.acts.length} шт.)
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  {combinedModal.counterpartyName} · Исходные акты и остаток аванса не изменяются
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCombinedModal(null)}
+                className="text-slate-400 hover:text-slate-700 font-bold cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block font-bold text-slate-600 mb-1">Общий Акт №</label>
+                <input
+                  type="text"
+                  required
+                  value={combinedModal.actNumber}
+                  onChange={(e) =>
+                    setCombinedModal({ ...combinedModal, actNumber: e.target.value })
+                  }
+                  className="w-full px-2.5 py-2 border border-slate-300 rounded-lg font-mono font-bold"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-600 mb-1">Дата сводного Акта</label>
+                <input
+                  type="date"
+                  required
+                  value={combinedModal.actDate}
+                  onChange={(e) => setCombinedModal({ ...combinedModal, actDate: e.target.value })}
+                  className="w-full px-2.5 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-56 overflow-y-auto">
+              {combinedModal.acts.map((act) => (
+                <div
+                  key={act.id}
+                  className="px-3 py-1.5 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0">
+                      №{act.act_number}
+                    </span>
+                    <span className="font-mono text-slate-400 shrink-0">
+                      {formatDate(act.act_date)}
+                    </span>
+                    <span className="text-slate-800 truncate" title={act.service_title}>
+                      {act.service_title}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-bold text-slate-900">
+                      <Money amount={act.total_amount} />
+                    </span>
+                    {combinedModal.acts.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextActs = combinedModal.acts.filter((a) => a.id !== act.id);
+                          setCombinedModal({
+                            ...combinedModal,
+                            acts: nextActs,
+                            actNumber: nextActs.map((a) => a.act_number).join(', '),
+                          });
+                          toggleActSelection(combinedModal.counterpartyId, act.id);
+                        }}
+                        className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                        title="Убрать из сводного Акта"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <div className="text-slate-600">
+                Итого по сводному Акту:{' '}
+                <strong className="text-slate-900 text-sm">
+                  <Money
+                    amount={formatSignedMoney(
+                      combinedModal.acts.reduce(
+                        (sum, a) => sum + parseMoneyToKopeks(a.total_amount),
+                        0,
+                      ),
+                    )}
+                  />
+                </strong>
+              </div>
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => setCombinedModal(null)}
+                  className="px-3 py-2 rounded-lg border border-slate-200 text-slate-600 font-semibold cursor-pointer"
+                >
+                  Закрыть
+                </button>
+                <button
+                  type="submit"
+                  className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
+                >
+                  Печать / PDF сводного Акта
+                </button>
+              </div>
             </div>
           </form>
         </div>

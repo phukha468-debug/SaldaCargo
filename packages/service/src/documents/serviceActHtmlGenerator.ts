@@ -10,6 +10,15 @@ export interface ServiceActPartyDetails {
   brandTitle?: string | null;
 }
 
+export interface ServiceActLineItem {
+  serviceTitle: string;
+  quantity: number;
+  unit: string;
+  vatLabel: string;
+  unitPrice: string; // DECIMAL(12,2) string
+  totalAmount: string; // DECIMAL(12,2) string
+}
+
 export interface ServiceActPrintInput {
   actNumber: string;
   actDate: string; // YYYY-MM-DD
@@ -21,6 +30,8 @@ export interface ServiceActPrintInput {
   vatLabel: string;
   unitPrice: string; // DECIMAL(12,2) string
   totalAmount: string; // DECIMAL(12,2) string
+  /** Опциональный список строк для сводного Акта (если не передан — строится 1 строка из полей выше). */
+  items?: ServiceActLineItem[];
 }
 
 const MONTHS_GENITIVE_RU = [
@@ -269,13 +280,41 @@ export function generateServiceActHtml(input: ServiceActPrintInput): string {
   const dateLong = formatActDateLongRu(input.actDate);
   const executorLine = escapeHtml(buildPartyRequisitesLine(input.executor));
   const customerLine = escapeHtml(buildPartyRequisitesLine(input.customer));
-  const unitPriceFmt = formatMoneyTableRu(input.unitPrice);
   const totalAmountFmt = formatMoneyTableRu(input.totalAmount);
   const wordsLine = escapeHtml(rublesInWords(input.totalAmount));
   const phoneDisplay = formatPhoneDisplayRu(input.executor.phone);
-  const qtyDisplay = Number.isInteger(input.quantity)
-    ? String(input.quantity)
-    : input.quantity.toLocaleString('ru-RU', { maximumFractionDigits: 2 });
+  const lineItems: ServiceActLineItem[] =
+    input.items && input.items.length > 0
+      ? input.items
+      : [
+          {
+            serviceTitle: input.serviceTitle,
+            quantity: input.quantity,
+            unit: input.unit,
+            vatLabel: input.vatLabel,
+            unitPrice: input.unitPrice,
+            totalAmount: input.totalAmount,
+          },
+        ];
+
+  const rowsHtml = lineItems
+    .map((item, idx) => {
+      const qtyDisplay = Number.isInteger(item.quantity)
+        ? String(item.quantity)
+        : item.quantity.toLocaleString('ru-RU', { maximumFractionDigits: 2 });
+      const itemUnitPriceFmt = formatMoneyTableRu(item.unitPrice);
+      const itemTotalFmt = formatMoneyTableRu(item.totalAmount);
+      return `        <tr>
+          <td class="col-num">${idx + 1}</td>
+          <td>${escapeHtml(item.serviceTitle)}</td>
+          <td class="col-qty">${escapeHtml(qtyDisplay)}</td>
+          <td class="col-unit">${escapeHtml(item.unit)}</td>
+          <td class="col-vat">${escapeHtml(item.vatLabel)}</td>
+          <td class="col-money">${escapeHtml(itemUnitPriceFmt)}</td>
+          <td class="col-money">${escapeHtml(itemTotalFmt)}</td>
+        </tr>`;
+    })
+    .join('\n');
 
   const brandBadgeHtml =
     input.executor.logoUrl || phoneDisplay || input.executor.brandTitle
@@ -518,15 +557,7 @@ export function generateServiceActHtml(input: ServiceActPrintInput): string {
         </tr>
       </thead>
       <tbody>
-        <tr>
-          <td class="col-num">1</td>
-          <td>${escapeHtml(input.serviceTitle)}</td>
-          <td class="col-qty">${escapeHtml(qtyDisplay)}</td>
-          <td class="col-unit">${escapeHtml(input.unit)}</td>
-          <td class="col-vat">${escapeHtml(input.vatLabel)}</td>
-          <td class="col-money">${escapeHtml(unitPriceFmt)}</td>
-          <td class="col-money">${escapeHtml(totalAmountFmt)}</td>
-        </tr>
+${rowsHtml}
       </tbody>
     </table>
 
