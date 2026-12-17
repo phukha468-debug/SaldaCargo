@@ -56,10 +56,9 @@ interface OrderDocRow {
   client: CounterpartyRow | null;
   vehicle: {
     reg_number?: string | null;
-    brand_name?: string | null;
     short_name?: string | null;
   } | null;
-  driver: { full_name?: string | null; name?: string | null } | null;
+  driver: { name?: string | null } | null;
 }
 
 function buildRouteTextFromOrder(order: OrderDocRow): string {
@@ -122,8 +121,8 @@ export const GET = createWebApiHandler<undefined, Record<string, string>, { id: 
         client:counterparties!orders_client_id_fkey(
           name, legal_address, inn, kpp, bank_account, corr_account, bik, bank_name
         ),
-        vehicle:assets(reg_number, brand_name, short_name),
-        driver:users!orders_assigned_driver_id_fkey(full_name, name)
+        vehicle:assets(reg_number, short_name),
+        driver:users!orders_assigned_driver_id_fkey(name)
       `,
       )
       .eq('id', orderId)
@@ -131,6 +130,9 @@ export const GET = createWebApiHandler<undefined, Record<string, string>, { id: 
       .single();
 
     if (orderErr || !orderData) {
+      if (orderErr) {
+        console.error('[GET /api/orders/[id]/docs/invoice] order lookup error:', orderErr.message);
+      }
       return NextResponse.json({ error: 'Заявка не найдена' }, { status: 404 });
     }
 
@@ -184,9 +186,9 @@ export const GET = createWebApiHandler<undefined, Record<string, string>, { id: 
     const defaultDescription = buildDefaultInvoiceDescription({
       routeText: buildRouteTextFromOrder(order),
       waybillNumber: docs.waybill_number || order.waybill_number || null,
-      vehicleBrand: order.vehicle?.brand_name || order.vehicle?.short_name || null,
+      vehicleBrand: order.vehicle?.short_name || null,
       vehicleRegNumber: order.vehicle?.reg_number || null,
-      driverName: order.driver?.full_name || order.driver?.name || null,
+      driverName: order.driver?.name || null,
       contractNumber: order.client?.default_contract_number || null,
     });
 
