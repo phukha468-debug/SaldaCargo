@@ -33,7 +33,7 @@ function parseInvoiceDescriptionToParts(
   if (!clean) return fallback;
 
   const routeMatch = clean.match(/по маршруту\s+(.+?)(?:\.\s*ТН|\s+ТН)/i);
-  const tnMatch = clean.match(/ТН\s*№?\s*([^,]+?)(?:,\s*а[\\/]м|\s+а[\\/]м)/i);
+  const tnMatch = clean.match(/ТН\s*№?\s*(.+?)(?:,\s*а[\\/]м|\s+а[\\/]м)/i);
   const vehicleMatch = clean.match(/а[\\/]м\s+(.+?)(?:,\s*вод\.|\s+вод\.)/i);
   const driverMatch = clean.match(/вод\.\s*([^.,]+?)(?:\.|\s+Договор|$)/i);
   const contractMatch = clean.match(/Договор\s*№?\s*([^\s.,]+)/i);
@@ -390,7 +390,7 @@ export function InvoiceDocModal({
             </div>
 
             <div className="grid grid-cols-12 gap-1.5">
-              <div className="col-span-8">
+              <div className="col-span-7">
                 <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">
                   1. Маршрут
                 </label>
@@ -404,15 +404,15 @@ export function InvoiceDocModal({
                   }`}
                 />
               </div>
-              <div className="col-span-4">
+              <div className="col-span-5">
                 <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">
-                  2. ТН №
+                  2. ТН № (можно 2–3 через запятую)
                 </label>
                 <input
                   type="text"
                   value={tplParts.tn}
                   onChange={(e) => updateTemplateField('tn', e.target.value)}
-                  placeholder="272,273"
+                  placeholder="272, 273, 274"
                   className={`w-full bg-white border rounded px-2 py-1 text-[11.5px] font-mono text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 ${
                     !tplParts.tn.trim() ? 'border-amber-400' : 'border-slate-300'
                   }`}
