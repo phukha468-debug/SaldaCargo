@@ -5,6 +5,7 @@ import type { OrderItem } from './types';
 import { formatRouteSummary, getOrderEffectiveClientName } from './utils';
 
 const LAST_SELLER_STORAGE_KEY = 'salda_last_invoice_seller_id';
+const SELLER_BY_CLIENT_PREFIX = 'salda_invoice_seller_';
 const CONTRACT_STORAGE_PREFIX = 'salda_invoice_contract_';
 
 interface InvoiceTemplateParts {
@@ -100,6 +101,9 @@ export function InvoiceDocModal({
 }) {
   const docs = order.billing_docs || {};
   const clientStorageKey = order.client?.id ? `${CONTRACT_STORAGE_PREFIX}${order.client.id}` : null;
+  const sellerByClientKey = order.client?.id
+    ? `${SELLER_BY_CLIENT_PREFIX}${order.client.id}`
+    : null;
 
   const orderDefaultParts = useMemo<InvoiceTemplateParts>(() => {
     const routeText = (
@@ -205,13 +209,21 @@ export function InvoiceDocModal({
         setSellers(usable);
 
         if (!docs.invoice_seller_id && usable.length > 0) {
-          let stored = '';
+          let storedForClient = '';
+          let storedGlobal = '';
           try {
-            stored = window.localStorage.getItem(LAST_SELLER_STORAGE_KEY) || '';
+            if (sellerByClientKey) {
+              storedForClient = window.localStorage.getItem(sellerByClientKey) || '';
+            }
+            storedGlobal = window.localStorage.getItem(LAST_SELLER_STORAGE_KEY) || '';
           } catch {
             // ignore storage errors
           }
-          const matched = usable.find((e) => e.id === stored) || usable[0];
+          const matched =
+            (storedForClient ? usable.find((e) => e.id === storedForClient) : null) ||
+            (storedGlobal ? usable.find((e) => e.id === storedGlobal) : null) ||
+            usable.find((e) => Boolean(e.bank_account && e.bik)) ||
+            usable[0];
           if (matched) setSellerId(matched.id);
         }
       })
@@ -222,7 +234,7 @@ export function InvoiceDocModal({
     return () => {
       cancelled = true;
     };
-  }, [docs.invoice_seller_id]);
+  }, [docs.invoice_seller_id, sellerByClientKey]);
 
   const selectedSeller = useMemo(
     () => sellers.find((s) => s.id === sellerId) || null,
@@ -253,6 +265,9 @@ export function InvoiceDocModal({
     if (sellerId) {
       try {
         window.localStorage.setItem(LAST_SELLER_STORAGE_KEY, sellerId);
+        if (sellerByClientKey) {
+          window.localStorage.setItem(sellerByClientKey, sellerId);
+        }
       } catch {
         // ignore
       }

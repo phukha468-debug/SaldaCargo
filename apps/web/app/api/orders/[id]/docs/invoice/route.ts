@@ -152,6 +152,7 @@ export const GET = createWebApiHandler<undefined, Record<string, string>, { id: 
     const targetSellerId = querySellerId || docs.invoice_seller_id || null;
     const selectedSeller =
       (targetSellerId ? entities.find((e) => e.id === targetSellerId) : null) ||
+      entities.find((e) => e.is_active !== false && Boolean(e.bank_account && e.bik)) ||
       entities.find((e) => e.is_active !== false) ||
       entities[0] ||
       null;
