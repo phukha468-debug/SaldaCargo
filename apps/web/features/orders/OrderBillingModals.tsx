@@ -5,38 +5,54 @@ import type { OrderItem } from './types';
 import { formatRouteSummary, getOrderEffectiveClientName } from './utils';
 
 const LAST_SELLER_STORAGE_KEY = 'salda_last_invoice_seller_id';
+const CONTRACT_STORAGE_PREFIX = 'salda_invoice_contract_';
 
-function buildDefaultInvoiceDescription(input: {
-  routeText?: string | null;
-  waybillNumber?: string | null;
-  vehicleBrand?: string | null;
-  vehicleRegNumber?: string | null;
-  driverName?: string | null;
-  contractNumber?: string | null;
-}): string {
-  const route = input.routeText?.trim();
-  const base = route ? `Транспортные услуги по маршруту ${route}.` : 'Транспортные услуги.';
+interface InvoiceTemplateParts {
+  route: string;
+  tn: string;
+  vehicle: string;
+  driver: string;
+  contract: string;
+}
 
-  const details: string[] = [];
-  const tn = input.waybillNumber?.trim();
-  if (tn) details.push(`ТН №${tn}`);
+function formatInvoiceDescriptionFromParts(parts: InvoiceTemplateParts): string {
+  const route = parts.route.trim() || '___';
+  const tn = parts.tn.trim() || '___';
+  const vehicle = parts.vehicle.trim() || '___';
+  const driver = parts.driver.trim() || '___';
+  const contract = parts.contract.trim();
+  const base = `Транспортные услуги по маршруту ${route}. ТН №${tn}, а/м ${vehicle}, вод. ${driver}.`;
+  return contract ? `${base} Договор №${contract}` : `${base} Договор №___`;
+}
 
-  const brand = input.vehicleBrand?.trim();
-  const reg = input.vehicleRegNumber?.trim();
-  if (brand && reg) details.push(`а/м ${brand} №${reg}`);
-  else if (reg) details.push(`а/м №${reg}`);
-  else if (brand) details.push(`а/м ${brand}`);
+function parseInvoiceDescriptionToParts(
+  text: string,
+  fallback: InvoiceTemplateParts,
+): InvoiceTemplateParts {
+  const clean = text.trim();
+  if (!clean) return fallback;
 
-  const surname = input.driverName?.trim().split(/\s+/)[0] || '';
-  if (surname) details.push(`вод. ${surname}`);
+  const routeMatch = clean.match(/по маршруту\s+(.+?)(?:\.\s*ТН|\s+ТН)/i);
+  const tnMatch = clean.match(/ТН\s*№?\s*([^,]+?)(?:,\s*а[\\/]м|\s+а[\\/]м)/i);
+  const vehicleMatch = clean.match(/а[\\/]м\s+(.+?)(?:,\s*вод\.|\s+вод\.)/i);
+  const driverMatch = clean.match(/вод\.\s*([^.,]+?)(?:\.|\s+Договор|$)/i);
+  const contractMatch = clean.match(/Договор\s*№?\s*([^\s.,]+)/i);
 
-  const parts: string[] = [base];
-  if (details.length > 0) parts.push(`${details.join(', ')}.`);
+  return {
+    route: routeMatch?.[1]?.trim() || fallback.route,
+    tn: tnMatch?.[1]?.trim() || fallback.tn,
+    vehicle: vehicleMatch?.[1]?.trim() || fallback.vehicle,
+    driver: driverMatch?.[1]?.trim() || fallback.driver,
+    contract: contractMatch?.[1]?.trim() || fallback.contract,
+  };
+}
 
-  const contract = input.contractNumber?.trim();
-  if (contract) parts.push(`Договор №${contract}`);
-
-  return parts.join(' ');
+function buildInitialVehicleLabel(order: OrderItem): string {
+  const brand = (order.vehicle?.brand_name || order.vehicle?.short_name || '').trim();
+  const reg = (order.vehicle?.reg_number || '').trim();
+  if (brand && reg) return `${brand} №${reg}`;
+  if (reg) return `№${reg}`;
+  return brand;
 }
 
 interface LegalEntityOption {
@@ -83,19 +99,41 @@ export function InvoiceDocModal({
   onClose: () => void;
 }) {
   const docs = order.billing_docs || {};
+  const clientStorageKey = order.client?.id ? `${CONTRACT_STORAGE_PREFIX}${order.client.id}` : null;
 
-  const defaultDescription = useMemo(() => {
-    const routeText =
-      order.raw_parser_payload?.detected_route_summary || formatRouteSummary(order) || '';
-    return buildDefaultInvoiceDescription({
-      routeText,
-      waybillNumber: docs.waybill_number || order.waybill_number || null,
-      vehicleBrand: order.vehicle?.brand_name || order.vehicle?.short_name || null,
-      vehicleRegNumber: order.vehicle?.reg_number || null,
-      driverName: order.driver?.full_name || order.driver?.name || null,
-      contractNumber: order.client?.default_contract_number || null,
-    });
-  }, [order, docs.waybill_number]);
+  const orderDefaultParts = useMemo<InvoiceTemplateParts>(() => {
+    const routeText = (
+      order.raw_parser_payload?.detected_route_summary ||
+      formatRouteSummary(order) ||
+      ''
+    ).trim();
+    const tn = (docs.waybill_number || order.waybill_number || '').trim();
+    const vehicle = buildInitialVehicleLabel(order);
+    const driver =
+      (order.driver?.full_name || order.driver?.name || '').trim().split(/\s+/)[0] || '';
+    let storedContract = '';
+    if (clientStorageKey && typeof window !== 'undefined') {
+      try {
+        storedContract = window.localStorage.getItem(clientStorageKey) || '';
+      } catch {
+        // ignore
+      }
+    }
+    const contract = (order.client?.default_contract_number || storedContract || '').trim();
+    return { route: routeText, tn, vehicle, driver, contract };
+  }, [order, docs.waybill_number, clientStorageKey]);
+
+  const initialParts = useMemo<InvoiceTemplateParts>(() => {
+    if (docs.invoice_description?.trim()) {
+      return parseInvoiceDescriptionToParts(docs.invoice_description, orderDefaultParts);
+    }
+    return orderDefaultParts;
+  }, [docs.invoice_description, orderDefaultParts]);
+
+  const defaultDescription = useMemo(
+    () => formatInvoiceDescriptionFromParts(orderDefaultParts),
+    [orderDefaultParts],
+  );
 
   const initialPrice = useMemo(() => {
     if (docs.invoice_price != null && docs.invoice_price !== '') {
@@ -129,8 +167,9 @@ export function InvoiceDocModal({
 
   const [sellers, setSellers] = useState<LegalEntityOption[]>([]);
   const [sellerId, setSellerId] = useState<string>(docs.invoice_seller_id || '');
+  const [tplParts, setTplParts] = useState<InvoiceTemplateParts>(initialParts);
   const [description, setDescription] = useState<string>(
-    docs.invoice_description?.trim() || defaultDescription,
+    docs.invoice_description?.trim() || formatInvoiceDescriptionFromParts(initialParts),
   );
   const [unit, setUnit] = useState<string>(docs.invoice_unit ?? '');
   const [qtyInput, setQtyInput] = useState<string>(initialQty);
@@ -138,19 +177,29 @@ export function InvoiceDocModal({
   const [amountInput, setAmountInput] = useState<string>(initialAmount);
   const [vatLabel, setVatLabel] = useState<string>(docs.invoice_vat_label || 'Без НДС.');
 
+  const updateTemplateField = (field: keyof InvoiceTemplateParts, value: string) => {
+    setTplParts((prev) => {
+      const next = { ...prev, [field]: value };
+      setDescription(formatInvoiceDescriptionFromParts(next));
+      return next;
+    });
+  };
+
   useEffect(() => {
     let cancelled = false;
     fetch('/api/organization/legal-entities')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled || !data) return;
-        const list: LegalEntityOption[] = Array.isArray(data.legal_entities)
-          ? data.legal_entities
-          : Array.isArray(data.entities)
-            ? data.entities
-            : Array.isArray(data)
-              ? data
-              : [];
+        const list: LegalEntityOption[] = Array.isArray(data.items)
+          ? data.items
+          : Array.isArray(data.legal_entities)
+            ? data.legal_entities
+            : Array.isArray(data.entities)
+              ? data.entities
+              : Array.isArray(data)
+                ? data
+                : [];
         const activeList = list.filter((e) => e.is_active !== false);
         const usable = activeList.length > 0 ? activeList : list;
         setSellers(usable);
@@ -204,6 +253,13 @@ export function InvoiceDocModal({
     if (sellerId) {
       try {
         window.localStorage.setItem(LAST_SELLER_STORAGE_KEY, sellerId);
+      } catch {
+        // ignore
+      }
+    }
+    if (clientStorageKey && tplParts.contract.trim()) {
+      try {
+        window.localStorage.setItem(clientStorageKey, tplParts.contract.trim());
       } catch {
         // ignore
       }
@@ -316,24 +372,111 @@ export function InvoiceDocModal({
             </div>
           </div>
 
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-[10.5px] font-bold text-slate-700">Наименование в счёте</label>
+          <div className="space-y-2 bg-slate-50/80 border border-slate-200 rounded-lg p-2.5">
+            <div className="flex items-center justify-between">
+              <label className="text-[10.5px] font-bold text-slate-700">
+                Шаблон «Наименования» (обязательные поля)
+              </label>
               <button
                 type="button"
-                onClick={() => setDescription(defaultDescription)}
+                onClick={() => {
+                  setTplParts(orderDefaultParts);
+                  setDescription(defaultDescription);
+                }}
                 className="text-[10.5px] text-indigo-600 hover:underline font-semibold cursor-pointer"
               >
                 Заполнить по рейсу
               </button>
             </div>
-            <textarea
-              rows={3}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Транспортные услуги по маршруту..."
-              className="w-full bg-slate-50 border border-slate-300 rounded px-2.5 py-1.5 text-xs text-slate-900 leading-relaxed focus:outline-none focus:ring-1 focus:ring-indigo-500"
-            />
+
+            <div className="grid grid-cols-12 gap-1.5">
+              <div className="col-span-8">
+                <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">
+                  1. Маршрут
+                </label>
+                <input
+                  type="text"
+                  value={tplParts.route}
+                  onChange={(e) => updateTemplateField('route', e.target.value)}
+                  placeholder="г.Екатеринбург - В.Салда"
+                  className={`w-full bg-white border rounded px-2 py-1 text-[11.5px] text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 ${
+                    !tplParts.route.trim() ? 'border-amber-400' : 'border-slate-300'
+                  }`}
+                />
+              </div>
+              <div className="col-span-4">
+                <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">
+                  2. ТН №
+                </label>
+                <input
+                  type="text"
+                  value={tplParts.tn}
+                  onChange={(e) => updateTemplateField('tn', e.target.value)}
+                  placeholder="272,273"
+                  className={`w-full bg-white border rounded px-2 py-1 text-[11.5px] font-mono text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 ${
+                    !tplParts.tn.trim() ? 'border-amber-400' : 'border-slate-300'
+                  }`}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-12 gap-1.5">
+              <div className="col-span-5">
+                <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">
+                  3. а/м (марка и №)
+                </label>
+                <input
+                  type="text"
+                  value={tplParts.vehicle}
+                  onChange={(e) => updateTemplateField('vehicle', e.target.value)}
+                  placeholder="Валдай №О188ТА196"
+                  className={`w-full bg-white border rounded px-2 py-1 text-[11.5px] text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 ${
+                    !tplParts.vehicle.trim() ? 'border-amber-400' : 'border-slate-300'
+                  }`}
+                />
+              </div>
+              <div className="col-span-4">
+                <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">
+                  4. вод. (фамилия)
+                </label>
+                <input
+                  type="text"
+                  value={tplParts.driver}
+                  onChange={(e) => updateTemplateField('driver', e.target.value)}
+                  placeholder="Насртдинов"
+                  className={`w-full bg-white border rounded px-2 py-1 text-[11.5px] text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 ${
+                    !tplParts.driver.trim() ? 'border-amber-400' : 'border-slate-300'
+                  }`}
+                />
+              </div>
+              <div className="col-span-3">
+                <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">
+                  5. Договор №
+                </label>
+                <input
+                  type="text"
+                  value={tplParts.contract}
+                  onChange={(e) => updateTemplateField('contract', e.target.value)}
+                  placeholder="10676"
+                  className={`w-full bg-white border rounded px-2 py-1 text-[11.5px] font-mono font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 ${
+                    !tplParts.contract.trim() ? 'border-amber-400' : 'border-slate-300'
+                  }`}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">
+                Итоговое наименование в счёте
+              </label>
+              <textarea
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Транспортные услуги по маршруту..."
+                className="w-full bg-white border border-slate-300 rounded px-2.5 py-1.5 text-xs text-slate-900 leading-relaxed focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
           </div>
 
           <div className="grid grid-cols-4 gap-2">
@@ -417,14 +560,32 @@ export function InvoiceDocModal({
             </button>
             <button
               type="button"
-              onClick={() => onSave(true, buildPayload(), false)}
+              onClick={() => {
+                const payload = buildPayload();
+                if (payload.description.includes('___')) {
+                  alert(
+                    'Заполните все обязательные поля шаблона: маршрут, ТН №, а/м, водитель и договор.',
+                  );
+                  return;
+                }
+                onSave(true, payload, false);
+              }}
               className="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded text-xs font-bold cursor-pointer"
             >
               Сохранить
             </button>
             <button
               type="button"
-              onClick={() => onSave(true, buildPayload(), true)}
+              onClick={() => {
+                const payload = buildPayload();
+                if (payload.description.includes('___')) {
+                  alert(
+                    'Заполните все обязательные поля шаблона: маршрут, ТН №, а/м, водитель и договор.',
+                  );
+                  return;
+                }
+                onSave(true, payload, true);
+              }}
               className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-xs font-bold shadow-xs cursor-pointer"
             >
               🖨️ Сохранить и PDF
