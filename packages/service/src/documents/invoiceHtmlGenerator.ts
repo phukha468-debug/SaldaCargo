@@ -90,6 +90,16 @@ export function extractDriverSurname(fullName: string | null | undefined): strin
   return firstToken || '';
 }
 
+export function extractShortVehicleBrand(rawBrand: string | null | undefined): string {
+  const trimmed = rawBrand?.trim();
+  if (!trimmed) return '';
+  const inParens = trimmed.match(/\(([^)]+)\)/);
+  if (inParens?.[1]?.trim()) {
+    return inParens[1].trim();
+  }
+  return trimmed;
+}
+
 export function buildDefaultInvoiceDescription(input: DefaultInvoiceDescriptionInput): string {
   const route = input.routeText?.trim();
   const base = route ? `Транспортные услуги по маршруту ${route}.` : 'Транспортные услуги.';
@@ -100,7 +110,7 @@ export function buildDefaultInvoiceDescription(input: DefaultInvoiceDescriptionI
     details.push(`ТН №${tn}`);
   }
 
-  const brand = input.vehicleBrand?.trim();
+  const brand = extractShortVehicleBrand(input.vehicleBrand);
   const reg = input.vehicleRegNumber?.trim();
   if (brand && reg) {
     details.push(`а/м ${brand} №${reg}`);

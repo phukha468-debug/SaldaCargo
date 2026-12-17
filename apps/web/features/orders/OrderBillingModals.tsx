@@ -1,23 +1,73 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import type { OrderItem } from './types';
+import type { OrderDriverOption, OrderItem, OrderVehicleOption } from './types';
 import { formatRouteSummary, getOrderEffectiveClientName } from './utils';
 
 const LAST_SELLER_STORAGE_KEY = 'salda_last_invoice_seller_id';
 const SELLER_BY_CLIENT_PREFIX = 'salda_invoice_seller_';
 const CONTRACT_STORAGE_PREFIX = 'salda_invoice_contract_';
+const ROUTE_BY_CLIENT_PREFIX = 'salda_invoice_route_';
+const RECENT_CITIES_STORAGE_KEY = 'salda_invoice_recent_cities';
+
+interface LoadingPointOption {
+  id?: string;
+  name?: string;
+  city?: string | null;
+  structured_address?: { city?: string } | null;
+}
 
 interface InvoiceTemplateParts {
-  route: string;
+  routeFrom: string;
+  routeTo: string;
   tn: string;
   vehicle: string;
   driver: string;
   contract: string;
 }
 
+function extractShortVehicleBrand(raw: string | null | undefined): string {
+  const trimmed = raw?.trim();
+  if (!trimmed) return '';
+  const inParens = trimmed.match(/\(([^)]+)\)/);
+  if (inParens?.[1]?.trim()) {
+    return inParens[1].trim();
+  }
+  return trimmed;
+}
+
+function formatVehicleLabel(brandRaw?: string | null, regRaw?: string | null): string {
+  const brand = extractShortVehicleBrand(brandRaw);
+  const reg = (regRaw || '').trim();
+  if (brand && reg) return `${brand} №${reg}`;
+  if (reg) return `№${reg}`;
+  return brand;
+}
+
+function splitRouteEndpoints(raw: string): { from: string; to: string } {
+  const clean = raw.trim();
+  if (!clean) return { from: '', to: '' };
+  const arrowParts = clean
+    .split(/\s*(?:→|->)\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (arrowParts.length >= 2) {
+    return { from: arrowParts[0] || '', to: arrowParts[arrowParts.length - 1] || '' };
+  }
+  const dashIdx = clean.indexOf('-');
+  if (dashIdx > 0 && dashIdx < clean.length - 1) {
+    return {
+      from: clean.slice(0, dashIdx).trim(),
+      to: clean.slice(dashIdx + 1).trim(),
+    };
+  }
+  return { from: clean, to: '' };
+}
+
 function formatInvoiceDescriptionFromParts(parts: InvoiceTemplateParts): string {
-  const route = parts.route.trim() || '___';
+  const from = parts.routeFrom.trim();
+  const to = parts.routeTo.trim();
+  const route = from && to ? `${from}-${to}` : from || to || '___';
   const tn = parts.tn.trim() || '___';
   const vehicle = parts.vehicle.trim() || '___';
   const driver = parts.driver.trim() || '___';
@@ -39,8 +89,11 @@ function parseInvoiceDescriptionToParts(
   const driverMatch = clean.match(/вод\.\s*([^.,]+?)(?:\.|\s+Договор|$)/i);
   const contractMatch = clean.match(/Договор\s*№?\s*([^\s.,]+)/i);
 
+  const parsedRoute = routeMatch?.[1]?.trim() ? splitRouteEndpoints(routeMatch[1].trim()) : null;
+
   return {
-    route: routeMatch?.[1]?.trim() || fallback.route,
+    routeFrom: parsedRoute?.from || fallback.routeFrom,
+    routeTo: parsedRoute?.to || fallback.routeTo,
     tn: tnMatch?.[1]?.trim() || fallback.tn,
     vehicle: vehicleMatch?.[1]?.trim() || fallback.vehicle,
     driver: driverMatch?.[1]?.trim() || fallback.driver,
@@ -49,11 +102,10 @@ function parseInvoiceDescriptionToParts(
 }
 
 function buildInitialVehicleLabel(order: OrderItem): string {
-  const brand = (order.vehicle?.brand_name || order.vehicle?.short_name || '').trim();
-  const reg = (order.vehicle?.reg_number || '').trim();
-  if (brand && reg) return `${brand} №${reg}`;
-  if (reg) return `№${reg}`;
-  return brand;
+  return formatVehicleLabel(
+    order.vehicle?.brand_name || order.vehicle?.short_name,
+    order.vehicle?.reg_number,
+  );
 }
 
 interface LegalEntityOption {
@@ -84,6 +136,9 @@ function normalizeDecimalInput(raw: string): string {
 
 export function InvoiceDocModal({
   order,
+  vehicles = [],
+  drivers = [],
+  loadingPoints = [],
   invoiceNumberInput,
   setInvoiceNumberInput,
   invoiceDateInput,
@@ -92,6 +147,9 @@ export function InvoiceDocModal({
   onClose,
 }: {
   order: OrderItem;
+  vehicles?: OrderVehicleOption[];
+  drivers?: OrderDriverOption[];
+  loadingPoints?: unknown[];
   invoiceNumberInput: string;
   setInvoiceNumberInput: (v: string) => void;
   invoiceDateInput: string;
@@ -104,13 +162,35 @@ export function InvoiceDocModal({
   const sellerByClientKey = order.client?.id
     ? `${SELLER_BY_CLIENT_PREFIX}${order.client.id}`
     : null;
+  const routeByClientKey = order.client?.id ? `${ROUTE_BY_CLIENT_PREFIX}${order.client.id}` : null;
 
   const orderDefaultParts = useMemo<InvoiceTemplateParts>(() => {
-    const routeText = (
+    let savedRoute: { from?: string; to?: string } | null = null;
+    if (routeByClientKey && typeof window !== 'undefined') {
+      try {
+        const raw = window.localStorage.getItem(routeByClientKey);
+        if (raw) savedRoute = JSON.parse(raw) as { from?: string; to?: string };
+      } catch {
+        // ignore
+      }
+    }
+
+    const rawRouteText = (
       order.raw_parser_payload?.detected_route_summary ||
       formatRouteSummary(order) ||
       ''
     ).trim();
+    const fromOrder = splitRouteEndpoints(rawRouteText);
+    const isGenericLoading = /^погрузка$/i.test(fromOrder.from);
+
+    const routeFrom =
+      (!isGenericLoading ? fromOrder.from : '') ||
+      order.loading_address_json?.city?.trim() ||
+      savedRoute?.from?.trim() ||
+      '';
+    const routeTo =
+      fromOrder.to || order.unloading_address_json?.city?.trim() || savedRoute?.to?.trim() || '';
+
     const tn = (docs.waybill_number || order.waybill_number || '').trim();
     const vehicle = buildInitialVehicleLabel(order);
     const driver =
@@ -124,8 +204,58 @@ export function InvoiceDocModal({
       }
     }
     const contract = (order.client?.default_contract_number || storedContract || '').trim();
-    return { route: routeText, tn, vehicle, driver, contract };
-  }, [order, docs.waybill_number, clientStorageKey]);
+    return { routeFrom, routeTo, tn, vehicle, driver, contract };
+  }, [order, docs.waybill_number, clientStorageKey, routeByClientKey]);
+
+  const vehicleOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const v of vehicles) {
+      const label = formatVehicleLabel(v.brand_name || v.short_name, v.reg_number);
+      if (label) set.add(label);
+    }
+    const cur = buildInitialVehicleLabel(order);
+    if (cur) set.add(cur);
+    return Array.from(set);
+  }, [vehicles, order]);
+
+  const driverOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const d of drivers) {
+      const surname = d.name?.trim().split(/\s+/)[0] || '';
+      if (surname) set.add(surname);
+    }
+    const cur = (order.driver?.full_name || order.driver?.name || '').trim().split(/\s+/)[0] || '';
+    if (cur) set.add(cur);
+    return Array.from(set);
+  }, [drivers, order]);
+
+  const cityOptions = useMemo(() => {
+    const set = new Set<string>();
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = window.localStorage.getItem(RECENT_CITIES_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            for (const c of parsed) {
+              if (typeof c === 'string' && c.trim()) set.add(c.trim());
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+    if (orderDefaultParts.routeFrom) set.add(orderDefaultParts.routeFrom);
+    if (orderDefaultParts.routeTo) set.add(orderDefaultParts.routeTo);
+    for (const rawLp of loadingPoints) {
+      if (!rawLp || typeof rawLp !== 'object') continue;
+      const lp = rawLp as LoadingPointOption;
+      const city = lp.city?.trim() || lp.structured_address?.city?.trim() || '';
+      if (city) set.add(city);
+    }
+    return Array.from(set);
+  }, [loadingPoints, orderDefaultParts.routeFrom, orderDefaultParts.routeTo]);
 
   const initialParts = useMemo<InvoiceTemplateParts>(() => {
     if (docs.invoice_description?.trim()) {
@@ -279,6 +409,27 @@ export function InvoiceDocModal({
         // ignore
       }
     }
+    const fromVal = tplParts.routeFrom.trim();
+    const toVal = tplParts.routeTo.trim();
+    if (routeByClientKey && (fromVal || toVal)) {
+      try {
+        window.localStorage.setItem(routeByClientKey, JSON.stringify({ from: fromVal, to: toVal }));
+      } catch {
+        // ignore
+      }
+    }
+    if (fromVal || toVal) {
+      try {
+        const raw = window.localStorage.getItem(RECENT_CITIES_STORAGE_KEY);
+        const existing: string[] = raw ? JSON.parse(raw) : [];
+        const next = Array.from(
+          new Set([fromVal, toVal, ...(Array.isArray(existing) ? existing : [])].filter(Boolean)),
+        ).slice(0, 20);
+        window.localStorage.setItem(RECENT_CITIES_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+    }
     return {
       sellerId: sellerId || null,
       description: description.trim() || defaultDescription,
@@ -404,24 +555,60 @@ export function InvoiceDocModal({
               </button>
             </div>
 
-            <div className="grid grid-cols-12 gap-1.5">
-              <div className="col-span-7">
+            <div className="grid grid-cols-12 gap-1.5 items-end">
+              <div className="col-span-8">
                 <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">
-                  1. Маршрут
+                  1. Маршрут (Откуда — Куда)
                 </label>
-                <input
-                  type="text"
-                  value={tplParts.route}
-                  onChange={(e) => updateTemplateField('route', e.target.value)}
-                  placeholder="г.Екатеринбург - В.Салда"
-                  className={`w-full bg-white border rounded px-2 py-1 text-[11.5px] text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 ${
-                    !tplParts.route.trim() ? 'border-amber-400' : 'border-slate-300'
-                  }`}
-                />
+                <div className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    list="invoice-city-options"
+                    value={tplParts.routeFrom}
+                    onChange={(e) => updateTemplateField('routeFrom', e.target.value)}
+                    placeholder="Погрузка (город)"
+                    className={`w-full min-w-0 bg-white border rounded px-2 py-1 text-[11.5px] text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 ${
+                      !tplParts.routeFrom.trim() ? 'border-amber-400' : 'border-slate-300'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTplParts((prev) => {
+                        const next = {
+                          ...prev,
+                          routeFrom: prev.routeTo,
+                          routeTo: prev.routeFrom,
+                        };
+                        setDescription(formatInvoiceDescriptionFromParts(next));
+                        return next;
+                      });
+                    }}
+                    title="Поменять города местами"
+                    className="px-1.5 py-1 bg-white border border-slate-300 hover:bg-slate-100 rounded text-[11px] font-bold text-slate-600 shrink-0 cursor-pointer"
+                  >
+                    ⇄
+                  </button>
+                  <input
+                    type="text"
+                    list="invoice-city-options"
+                    value={tplParts.routeTo}
+                    onChange={(e) => updateTemplateField('routeTo', e.target.value)}
+                    placeholder="Выгрузка (город)"
+                    className={`w-full min-w-0 bg-white border rounded px-2 py-1 text-[11.5px] text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 ${
+                      !tplParts.routeTo.trim() ? 'border-amber-400' : 'border-slate-300'
+                    }`}
+                  />
+                </div>
+                <datalist id="invoice-city-options">
+                  {cityOptions.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
               </div>
-              <div className="col-span-5">
+              <div className="col-span-4">
                 <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">
-                  2. ТН № (можно 2–3 через запятую)
+                  2. ТН № (можно 2–3)
                 </label>
                 <input
                   type="text"
@@ -442,6 +629,7 @@ export function InvoiceDocModal({
                 </label>
                 <input
                   type="text"
+                  list="invoice-vehicle-options"
                   value={tplParts.vehicle}
                   onChange={(e) => updateTemplateField('vehicle', e.target.value)}
                   placeholder="Валдай №О188ТА196"
@@ -449,6 +637,11 @@ export function InvoiceDocModal({
                     !tplParts.vehicle.trim() ? 'border-amber-400' : 'border-slate-300'
                   }`}
                 />
+                <datalist id="invoice-vehicle-options">
+                  {vehicleOptions.map((v) => (
+                    <option key={v} value={v} />
+                  ))}
+                </datalist>
               </div>
               <div className="col-span-4">
                 <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">
@@ -456,6 +649,7 @@ export function InvoiceDocModal({
                 </label>
                 <input
                   type="text"
+                  list="invoice-driver-options"
                   value={tplParts.driver}
                   onChange={(e) => updateTemplateField('driver', e.target.value)}
                   placeholder="Насртдинов"
@@ -463,6 +657,11 @@ export function InvoiceDocModal({
                     !tplParts.driver.trim() ? 'border-amber-400' : 'border-slate-300'
                   }`}
                 />
+                <datalist id="invoice-driver-options">
+                  {driverOptions.map((d) => (
+                    <option key={d} value={d} />
+                  ))}
+                </datalist>
               </div>
               <div className="col-span-3">
                 <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">

@@ -542,6 +542,9 @@ export function OrdersPipelineView() {
       {invoiceModalOrder && (
         <InvoiceDocModal
           order={invoiceModalOrder.order}
+          vehicles={vehicles}
+          drivers={drivers}
+          loadingPoints={loadingPoints}
           invoiceNumberInput={invoiceNumberInput}
           setInvoiceNumberInput={setInvoiceNumberInput}
           invoiceDateInput={invoiceDateInput}

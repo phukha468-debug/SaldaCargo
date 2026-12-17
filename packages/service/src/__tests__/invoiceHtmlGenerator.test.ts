@@ -38,15 +38,15 @@ describe('invoiceHtmlGenerator', () => {
   it('builds default invoice description without extra punctuation', () => {
     expect(
       buildDefaultInvoiceDescription({
-        routeText: 'г.Екатеринбург - В.Салда',
+        routeText: 'г.Екатеринбург-В.Салда',
         waybillNumber: '272,273',
-        vehicleBrand: 'Валдай',
+        vehicleBrand: 'ГАЗ 331061 (Валдай)',
         vehicleRegNumber: 'О 188 ТА 196',
         driverName: 'Насртдинов В.А.',
         contractNumber: '10676',
       }),
     ).toBe(
-      'Транспортные услуги по маршруту г.Екатеринбург - В.Салда. ТН №272,273, а/м Валдай №О 188 ТА 196, вод. Насртдинов. Договор №10676',
+      'Транспортные услуги по маршруту г.Екатеринбург-В.Салда. ТН №272,273, а/м Валдай №О 188 ТА 196, вод. Насртдинов. Договор №10676',
     );
 
     expect(
