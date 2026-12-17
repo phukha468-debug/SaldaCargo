@@ -6,6 +6,7 @@ import { DriverEditModal } from '@/features/orders/DriverEditModal';
 import {
   EpeDocModal,
   InvoiceDocModal,
+  type InvoiceFormDetails,
   WaybillDocModal,
 } from '@/features/orders/OrderBillingModals';
 import { OrderDetailsModal } from '@/features/orders/OrderDetailsModal';
@@ -203,14 +204,16 @@ export function OrdersPipelineView() {
 
   const handleOpenInvoiceModal = (order: OrderItem, initialStep5 = false) => {
     const cur = order.billing_docs || {};
-    setInvoiceNumberInput(
-      cur.invoice_number || order.base_doc_number || `СЧ-${order.order_number}`,
-    );
+    setInvoiceNumberInput(cur.invoice_number || '');
     setInvoiceDateInput(cur.invoice_date || new Date().toISOString().slice(0, 10));
     setInvoiceModalOrder({ order, initialStep5 });
   };
 
-  const handleSaveInvoice = (isIssued: boolean) => {
+  const handleSaveInvoice = async (
+    isIssued: boolean,
+    details?: InvoiceFormDetails,
+    openPdf = false,
+  ) => {
     if (!invoiceModalOrder) return;
     const { order, initialStep5 } = invoiceModalOrder;
     const trimmed = invoiceNumberInput.trim();
@@ -224,13 +227,38 @@ export function OrdersPipelineView() {
       invoice_issued: isIssued,
       invoice_number: isIssued ? trimmed : null,
       invoice_date: isIssued ? invoiceDateInput : null,
+      ...(isIssued && details
+        ? {
+            invoice_seller_id: details.sellerId,
+            invoice_description: details.description,
+            invoice_unit: details.unit,
+            invoice_qty: details.quantity,
+            invoice_price: details.unitPrice,
+            invoice_amount: details.amount,
+            invoice_vat_label: details.vatLabel,
+          }
+        : {}),
     };
     if (initialStep5 && isIssued) {
       updatedDocs.client_accepted_edo = true;
       updatedDocs.status = 'accepted';
     }
-    billingDocsMutation.mutate({ orderId: order.id, docs: updatedDocs });
-    setInvoiceModalOrder(null);
+
+    const printWin = openPdf ? window.open('about:blank', '_blank') : null;
+    try {
+      await billingDocsMutation.mutateAsync({ orderId: order.id, docs: updatedDocs });
+      setInvoiceModalOrder(null);
+      if (openPdf) {
+        const invoiceUrl = `/api/orders/${order.id}/docs/invoice`;
+        if (printWin) {
+          printWin.location.href = invoiceUrl;
+        } else {
+          window.open(invoiceUrl, '_blank', 'noopener,noreferrer');
+        }
+      }
+    } catch {
+      if (printWin) printWin.close();
+    }
   };
 
   const handleStep5Click = (order: OrderItem) => {

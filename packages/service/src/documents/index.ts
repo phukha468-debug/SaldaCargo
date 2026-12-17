@@ -53,6 +53,19 @@ export {
 } from './serviceActHtmlGenerator';
 
 export {
+  formatInvoiceDateRu,
+  formatInvoiceMoneyRu,
+  formatInvoiceAmountInWords,
+  extractDriverSurname,
+  buildDefaultInvoiceDescription,
+  generateInvoiceHtml,
+  type InvoicePartyDetails,
+  type InvoiceLineItem,
+  type InvoicePrintInput,
+  type DefaultInvoiceDescriptionInput,
+} from './invoiceHtmlGenerator';
+
+export {
   calculateCombinedGarageTotals,
   renderCombinedGarageOrderHtml,
   type CombinedGarageOrderDocType,

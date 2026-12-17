@@ -37,6 +37,13 @@ export interface BillingDocsWorkflow {
   invoice_issued?: boolean;
   invoice_number?: string | null;
   invoice_date?: string | null;
+  invoice_seller_id?: string | null;
+  invoice_description?: string | null;
+  invoice_unit?: string | null;
+  invoice_qty?: number | null;
+  invoice_price?: string | null;
+  invoice_amount?: string | null;
+  invoice_vat_label?: string | null;
   tn_driver_delivered?: boolean;
   etrn_signed_edo?: boolean;
   epe_received_edo?: boolean;

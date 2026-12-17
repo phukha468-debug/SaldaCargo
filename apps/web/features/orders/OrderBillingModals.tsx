@@ -1,6 +1,69 @@
 'use client';
 
+import { useEffect, useMemo, useState } from 'react';
 import type { OrderItem } from './types';
+import { formatRouteSummary, getOrderEffectiveClientName } from './utils';
+
+const LAST_SELLER_STORAGE_KEY = 'salda_last_invoice_seller_id';
+
+function buildDefaultInvoiceDescription(input: {
+  routeText?: string | null;
+  waybillNumber?: string | null;
+  vehicleBrand?: string | null;
+  vehicleRegNumber?: string | null;
+  driverName?: string | null;
+  contractNumber?: string | null;
+}): string {
+  const route = input.routeText?.trim();
+  const base = route ? `Транспортные услуги по маршруту ${route}.` : 'Транспортные услуги.';
+
+  const details: string[] = [];
+  const tn = input.waybillNumber?.trim();
+  if (tn) details.push(`ТН №${tn}`);
+
+  const brand = input.vehicleBrand?.trim();
+  const reg = input.vehicleRegNumber?.trim();
+  if (brand && reg) details.push(`а/м ${brand} №${reg}`);
+  else if (reg) details.push(`а/м №${reg}`);
+  else if (brand) details.push(`а/м ${brand}`);
+
+  const surname = input.driverName?.trim().split(/\s+/)[0] || '';
+  if (surname) details.push(`вод. ${surname}`);
+
+  const parts: string[] = [base];
+  if (details.length > 0) parts.push(`${details.join(', ')}.`);
+
+  const contract = input.contractNumber?.trim();
+  if (contract) parts.push(`Договор №${contract}`);
+
+  return parts.join(' ');
+}
+
+interface LegalEntityOption {
+  id: string;
+  name: string;
+  inn: string | null;
+  bank_account: string | null;
+  bik: string | null;
+  is_active: boolean | null;
+}
+
+export interface InvoiceFormDetails {
+  sellerId: string | null;
+  description: string;
+  unit: string;
+  quantity: number;
+  unitPrice: string;
+  amount: string;
+  vatLabel: string;
+}
+
+function normalizeDecimalInput(raw: string): string {
+  const cleaned = raw.replace(/\s+/g, '').replace(',', '.');
+  const num = Number(cleaned);
+  if (!Number.isFinite(num)) return '0.00';
+  return num.toFixed(2);
+}
 
 export function InvoiceDocModal({
   order,
@@ -16,15 +79,155 @@ export function InvoiceDocModal({
   setInvoiceNumberInput: (v: string) => void;
   invoiceDateInput: string;
   setInvoiceDateInput: (v: string) => void;
-  onSave: (isIssued: boolean) => void;
+  onSave: (isIssued: boolean, details?: InvoiceFormDetails, openPdf?: boolean) => void;
   onClose: () => void;
 }) {
+  const docs = order.billing_docs || {};
+
+  const defaultDescription = useMemo(() => {
+    const routeText =
+      order.raw_parser_payload?.detected_route_summary || formatRouteSummary(order) || '';
+    return buildDefaultInvoiceDescription({
+      routeText,
+      waybillNumber: docs.waybill_number || order.waybill_number || null,
+      vehicleBrand: order.vehicle?.brand_name || order.vehicle?.short_name || null,
+      vehicleRegNumber: order.vehicle?.reg_number || null,
+      driverName: order.driver?.full_name || order.driver?.name || null,
+      contractNumber: order.client?.default_contract_number || null,
+    });
+  }, [order, docs.waybill_number]);
+
+  const initialPrice = useMemo(() => {
+    if (docs.invoice_price != null && docs.invoice_price !== '') {
+      return String(docs.invoice_price);
+    }
+    return order.price_without_vat ? String(order.price_without_vat) : '';
+  }, [docs.invoice_price, order.price_without_vat]);
+
+  const initialQty = useMemo(() => {
+    if (
+      typeof docs.invoice_qty === 'number' &&
+      Number.isFinite(docs.invoice_qty) &&
+      docs.invoice_qty > 0
+    ) {
+      return String(docs.invoice_qty);
+    }
+    return '1';
+  }, [docs.invoice_qty]);
+
+  const initialAmount = useMemo(() => {
+    if (docs.invoice_amount != null && docs.invoice_amount !== '') {
+      return String(docs.invoice_amount);
+    }
+    if (initialPrice) {
+      const q = Number(initialQty) || 1;
+      const p = Number(initialPrice.replace(',', '.')) || 0;
+      return String(Number((q * p).toFixed(2)));
+    }
+    return '';
+  }, [docs.invoice_amount, initialPrice, initialQty]);
+
+  const [sellers, setSellers] = useState<LegalEntityOption[]>([]);
+  const [sellerId, setSellerId] = useState<string>(docs.invoice_seller_id || '');
+  const [description, setDescription] = useState<string>(
+    docs.invoice_description?.trim() || defaultDescription,
+  );
+  const [unit, setUnit] = useState<string>(docs.invoice_unit ?? '');
+  const [qtyInput, setQtyInput] = useState<string>(initialQty);
+  const [priceInput, setPriceInput] = useState<string>(initialPrice);
+  const [amountInput, setAmountInput] = useState<string>(initialAmount);
+  const [vatLabel, setVatLabel] = useState<string>(docs.invoice_vat_label || 'Без НДС.');
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/organization/legal-entities')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        const list: LegalEntityOption[] = Array.isArray(data.legal_entities)
+          ? data.legal_entities
+          : Array.isArray(data.entities)
+            ? data.entities
+            : Array.isArray(data)
+              ? data
+              : [];
+        const activeList = list.filter((e) => e.is_active !== false);
+        const usable = activeList.length > 0 ? activeList : list;
+        setSellers(usable);
+
+        if (!docs.invoice_seller_id && usable.length > 0) {
+          let stored = '';
+          try {
+            stored = window.localStorage.getItem(LAST_SELLER_STORAGE_KEY) || '';
+          } catch {
+            // ignore storage errors
+          }
+          const matched = usable.find((e) => e.id === stored) || usable[0];
+          if (matched) setSellerId(matched.id);
+        }
+      })
+      .catch(() => {
+        // Если нет прав на чтение списка юрлиц — сервер подставит активное юрлицо организации
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [docs.invoice_seller_id]);
+
+  const selectedSeller = useMemo(
+    () => sellers.find((s) => s.id === sellerId) || null,
+    [sellers, sellerId],
+  );
+
+  const handleQtyChange = (val: string) => {
+    setQtyInput(val);
+    const q = Number(val.replace(',', '.'));
+    const p = Number(priceInput.replace(/\s+/g, '').replace(',', '.'));
+    if (Number.isFinite(q) && Number.isFinite(p)) {
+      setAmountInput(String(Number((q * p).toFixed(2))));
+    }
+  };
+
+  const handlePriceChange = (val: string) => {
+    setPriceInput(val);
+    const q = Number(qtyInput.replace(',', '.')) || 1;
+    const p = Number(val.replace(/\s+/g, '').replace(',', '.'));
+    if (Number.isFinite(p)) {
+      setAmountInput(String(Number((q * p).toFixed(2))));
+    }
+  };
+
+  const buildPayload = (): InvoiceFormDetails => {
+    const qtyNum = Number(qtyInput.replace(',', '.'));
+    const safeQty = Number.isFinite(qtyNum) && qtyNum > 0 ? qtyNum : 1;
+    if (sellerId) {
+      try {
+        window.localStorage.setItem(LAST_SELLER_STORAGE_KEY, sellerId);
+      } catch {
+        // ignore
+      }
+    }
+    return {
+      sellerId: sellerId || null,
+      description: description.trim() || defaultDescription,
+      unit: unit.trim(),
+      quantity: safeQty,
+      unitPrice: normalizeDecimalInput(priceInput || amountInput || '0'),
+      amount: normalizeDecimalInput(amountInput || priceInput || '0'),
+      vatLabel,
+    };
+  };
+
+  const effectiveClientName =
+    getOrderEffectiveClientName(order) || order.client?.name || 'Клиент не указан';
+
   return (
     <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-      <div className="bg-white border border-slate-200 rounded-xl max-w-sm w-full p-4 shadow-xl space-y-3 text-xs">
+      <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-4 shadow-xl space-y-3 text-xs max-h-[92vh] overflow-y-auto">
         <div className="flex items-center justify-between border-b border-slate-100 pb-2">
           <div className="font-bold text-slate-900 text-sm flex items-center gap-1.5 truncate">
-            <span>🧾 Счёт:</span>
+            <span>🧾 Счёт на оплату:</span>
             <span className="text-indigo-600 font-black">
               {order.trip?.trip_number
                 ? `Рейс № ${order.trip.trip_number}`
@@ -45,38 +248,158 @@ export function InvoiceDocModal({
           </button>
         </div>
 
-        <div className="text-[11px] text-slate-500 font-medium">
-          {order.client?.name} • Ставка:{' '}
-          {order.price_without_vat
-            ? `${Number(order.price_without_vat).toLocaleString('ru-RU')} ₽`
-            : '—'}
+        <div className="text-[11px] text-slate-600 font-medium flex items-center justify-between gap-2 bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-1.5">
+          <span className="truncate font-semibold text-slate-800" title={effectiveClientName}>
+            Покупатель: {effectiveClientName}
+          </span>
+          <span className="shrink-0 text-slate-500">
+            Ставка:{' '}
+            <strong className="text-slate-900">
+              {order.price_without_vat
+                ? `${Number(order.price_without_vat).toLocaleString('ru-RU')} ₽`
+                : '—'}
+            </strong>
+          </span>
         </div>
 
         <div className="space-y-2.5">
+          {sellers.length > 0 && (
+            <div>
+              <label className="text-[10.5px] font-bold text-slate-700 block mb-1">
+                Продавец (юрлицо организации)
+              </label>
+              <select
+                value={sellerId}
+                onChange={(e) => setSellerId(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-300 rounded px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              >
+                {sellers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                    {s.inn ? ` (ИНН ${s.inn})` : ''}
+                  </option>
+                ))}
+              </select>
+              {selectedSeller && (!selectedSeller.bank_account || !selectedSeller.bik) && (
+                <p className="text-[10.5px] text-amber-700 mt-1">
+                  У выбранного юрлица не заполнены р/с или БИК — добавьте их в «Настройки →
+                  Юридические лица».
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="text-[10.5px] font-bold text-slate-700 block mb-1">
+                Номер счёта
+              </label>
+              <input
+                type="text"
+                autoFocus
+                value={invoiceNumberInput}
+                onChange={(e) => setInvoiceNumberInput(e.target.value)}
+                placeholder="Например, 170"
+                className="w-full bg-slate-50 border border-slate-300 rounded px-2.5 py-1.5 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="text-[10.5px] font-bold text-slate-700 block mb-1">
+                Дата счёта
+              </label>
+              <input
+                type="date"
+                value={invoiceDateInput}
+                onChange={(e) => setInvoiceDateInput(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-300 rounded px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
+          </div>
+
           <div>
-            <label className="text-[10.5px] font-bold text-slate-700 block mb-1">
-              Номер счёта на оплату
-            </label>
-            <input
-              type="text"
-              value={invoiceNumberInput}
-              onChange={(e) => setInvoiceNumberInput(e.target.value)}
-              placeholder="Например, 104 или СЧ-793"
-              className="w-full bg-slate-50 border border-slate-300 rounded px-2.5 py-1.5 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-[10.5px] font-bold text-slate-700">Наименование в счёте</label>
+              <button
+                type="button"
+                onClick={() => setDescription(defaultDescription)}
+                className="text-[10.5px] text-indigo-600 hover:underline font-semibold cursor-pointer"
+              >
+                Заполнить по рейсу
+              </button>
+            </div>
+            <textarea
+              rows={3}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Транспортные услуги по маршруту..."
+              className="w-full bg-slate-50 border border-slate-300 rounded px-2.5 py-1.5 text-xs text-slate-900 leading-relaxed focus:outline-none focus:ring-1 focus:ring-indigo-500"
             />
           </div>
+
+          <div className="grid grid-cols-4 gap-2">
+            <div>
+              <label className="text-[10.5px] font-bold text-slate-700 block mb-1">Ед. изм</label>
+              <input
+                type="text"
+                value={unit}
+                onChange={(e) => setUnit(e.target.value)}
+                placeholder="пусто"
+                className="w-full bg-slate-50 border border-slate-300 rounded px-2 py-1.5 text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="text-[10.5px] font-bold text-slate-700 block mb-1">Кол-во</label>
+              <input
+                type="number"
+                min="0.01"
+                step="1"
+                value={qtyInput}
+                onChange={(e) => handleQtyChange(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-300 rounded px-2 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="text-[10.5px] font-bold text-slate-700 block mb-1">Цена, ₽</label>
+              <input
+                type="number"
+                step="0.01"
+                value={priceInput}
+                onChange={(e) => handlePriceChange(e.target.value)}
+                placeholder="25000"
+                className="w-full bg-slate-50 border border-slate-300 rounded px-2 py-1.5 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="text-[10.5px] font-bold text-slate-700 block mb-1">Сумма, ₽</label>
+              <input
+                type="number"
+                step="0.01"
+                value={amountInput}
+                onChange={(e) => setAmountInput(e.target.value)}
+                placeholder="25000"
+                className="w-full bg-slate-50 border border-slate-300 rounded px-2 py-1.5 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
+          </div>
+
           <div>
-            <label className="text-[10.5px] font-bold text-slate-700 block mb-1">Дата счёта</label>
-            <input
-              type="date"
-              value={invoiceDateInput}
-              onChange={(e) => setInvoiceDateInput(e.target.value)}
+            <label className="text-[10.5px] font-bold text-slate-700 block mb-1">
+              Примечание НДС
+            </label>
+            <select
+              value={vatLabel}
+              onChange={(e) => setVatLabel(e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-            />
+            >
+              <option value="Без НДС.">Без НДС.</option>
+              <option value="В т.ч. НДС 5%.">В т.ч. НДС 5%.</option>
+              <option value="В т.ч. НДС 7%.">В т.ч. НДС 7%.</option>
+              <option value="В т.ч. НДС 20%.">В т.ч. НДС 20%.</option>
+            </select>
           </div>
         </div>
 
-        <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100">
           <button
             type="button"
             onClick={() => onSave(false)}
@@ -88,16 +411,23 @@ export function InvoiceDocModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-xs font-bold cursor-pointer"
+              className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-xs font-bold cursor-pointer"
             >
               Отмена
             </button>
             <button
               type="button"
-              onClick={() => onSave(true)}
-              className="px-3.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-xs font-bold shadow-xs cursor-pointer"
+              onClick={() => onSave(true, buildPayload(), false)}
+              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded text-xs font-bold cursor-pointer"
             >
               Сохранить
+            </button>
+            <button
+              type="button"
+              onClick={() => onSave(true, buildPayload(), true)}
+              className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-xs font-bold shadow-xs cursor-pointer"
+            >
+              🖨️ Сохранить и PDF
             </button>
           </div>
         </div>
