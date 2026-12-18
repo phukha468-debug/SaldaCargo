@@ -9,6 +9,7 @@ import {
   type InvoiceTemplateParts,
   formatInvoiceDescriptionFromParts,
   parseInvoiceDescriptionToParts,
+  sanitizeTnValue,
   saveMaxStoredNumber,
   splitRouteEndpoints,
   stripLeadingCityPrefix,
@@ -249,7 +250,10 @@ export function InvoiceDocModal({
     const routeTo =
       fromOrder.to || order.unloading_address_json?.city?.trim() || savedRoute?.to?.trim() || '';
 
-    const tn = (docs.waybill_number || order.waybill_number || suggestedNextTn || '').trim();
+    const tn =
+      sanitizeTnValue(docs.waybill_number) ||
+      sanitizeTnValue(order.waybill_number) ||
+      sanitizeTnValue(suggestedNextTn);
     const vehicle = buildInitialVehicleLabel(order);
     const driver =
       (order.driver?.full_name || order.driver?.name || '').trim().split(/\s+/)[0] || '';

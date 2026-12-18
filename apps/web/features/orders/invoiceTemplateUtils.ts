@@ -133,16 +133,69 @@ export function formatInvoiceDescriptionFromParts(parts: InvoiceTemplateParts): 
   return contract ? `${base} Договор №${contract}` : `${base} Договор №___`;
 }
 
+/**
+ * Очищает значение ТН от префиксов («ТН», «№», «ТрН»), заглушек («___») и случайного текстового мусора,
+ * оставляя только чистые номера ТН (например: «331» или «272, 273, 274»).
+ */
+export function sanitizeTnValue(raw: string | null | undefined): string {
+  if (!raw) return '';
+  let text = raw.trim();
+  if (!text) return '';
+
+  const embeddedTnMatch = text.match(
+    /(?:^|[\s.,;])(?:ТрН|ТН|ТТН)\s*№?\s*(.+?)(?:(?:,\s*|\s+)а[\\/]м.*)?$/i,
+  );
+  if (embeddedTnMatch?.[1]) {
+    text = embeddedTnMatch[1].trim();
+  }
+
+  const tokens = text
+    .split(/[,;]+/)
+    .map((part) =>
+      part
+        .trim()
+        .replace(/^(?:(?:ТрН|ТН|ТТН|ЭТрН)\s*[-.:]?\s*)?(?:№\s*)+/i, '')
+        .replace(/^(?:ТрН|ТН|ТТН|ЭТрН)\s*[-.:]?\s*/i, '')
+        .replace(/[.,;]+$/, '')
+        .trim(),
+    )
+    .filter((part) => {
+      if (!part || /^_+$/.test(part)) return false;
+      if (!/\d/.test(part)) return false;
+      if (/[а-яёa-z]{3,}/i.test(part)) return false;
+      return true;
+    });
+
+  return tokens.join(', ');
+}
+
+/**
+ * Извлекает чистый номер(а) ТН из строки «Наименование в счёте».
+ * Якорь перед «ТН» не даёт регулярке сработать на «тн» внутри слова «Транспортные».
+ */
+export function extractTnFromInvoiceDescription(text: string | null | undefined): string {
+  const clean = (text || '').trim();
+  if (!clean) return '';
+  const tnMatch = clean.match(
+    /(?:^|[\s.,;])ТН\s*№?\s*(.+?)(?:,\s*а[\\/]м|\s+а[\\/]м|\.\s*вод\.|\.\s*Договор|$)/i,
+  );
+  return sanitizeTnValue(tnMatch?.[1]);
+}
+
 export function parseInvoiceDescriptionToParts(
   text: string,
   fallback: InvoiceTemplateParts,
 ): InvoiceTemplateParts {
   const clean = text.trim();
-  if (!clean) return fallback;
+  if (!clean) {
+    return {
+      ...fallback,
+      tn: sanitizeTnValue(fallback.tn),
+    };
+  }
 
   const routeMatch = clean.match(/по маршруту\s+(.+?)(?:\.\s*ТН|\s+ТН)(?=[\s№]|$)/i);
-  // Якорь перед «ТН» не даёт регулярке сработать на «тн» внутри слова «Транспортные»
-  const tnMatch = clean.match(/(?:^|[\s.,;])ТН\s*№?\s*(.+?)(?:,\s*а[\\/]м|\s+а[\\/]м)/i);
+  const parsedTn = extractTnFromInvoiceDescription(clean);
   const vehicleMatch = clean.match(/а[\\/]м\s+(.+?)(?:,\s*вод\.|\s+вод\.)/i);
   const driverMatch = clean.match(/вод\.\s*([^.,]+?)(?:\.|\s+Договор|$)/i);
   const contractMatch = clean.match(/Договор\s*№?\s*([^\s.,]+)/i);
@@ -152,7 +205,7 @@ export function parseInvoiceDescriptionToParts(
   return {
     routeFrom: parsedRoute?.from || fallback.routeFrom,
     routeTo: parsedRoute?.to || fallback.routeTo,
-    tn: tnMatch?.[1]?.trim() || fallback.tn,
+    tn: parsedTn || sanitizeTnValue(fallback.tn),
     vehicle: vehicleMatch?.[1]?.trim() || fallback.vehicle,
     driver: driverMatch?.[1]?.trim() || fallback.driver,
     contract: contractMatch?.[1]?.trim() || fallback.contract,

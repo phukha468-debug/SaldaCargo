@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   computeNextSequentialNumber,
   extractMaxNumericPart,
+  extractTnFromInvoiceDescription,
   formatCityWithPrefix,
   formatInvoiceDescriptionFromParts,
   parseInvoiceDescriptionToParts,
+  sanitizeTnValue,
   splitRouteEndpoints,
   stripLeadingCityPrefix,
 } from '../invoiceTemplateUtils';
@@ -94,6 +96,43 @@ describe('invoiceTemplateUtils', () => {
         from: 'Каменск-Уральский',
         to: 'Екатеринбург',
       });
+    });
+
+    it('parses screenshot description cleanly and ignores placeholder "___"', () => {
+      const desc =
+        'Транспортные услуги по маршруту Екатеринбург-В.Салда. ТН №331, а/м Валдай №У883АР96, вод. Никифоров Д.В. Договор №10676';
+      const parsed = parseInvoiceDescriptionToParts(desc, fallback);
+      expect(parsed.tn).toBe('331');
+      expect(parsed.routeFrom).toBe('Екатеринбург');
+      expect(parsed.routeTo).toBe('В.Салда');
+
+      const withPlaceholder =
+        'Транспортные услуги по маршруту г. Екатеринбург - г. В.Салда. ТН №___, а/м Валдай №У883АР96, вод. Никифоров. Договор №10676';
+      const parsedPlaceholder = parseInvoiceDescriptionToParts(withPlaceholder, {
+        ...fallback,
+        tn: '332',
+      });
+      expect(parsedPlaceholder.tn).toBe('332');
+    });
+  });
+
+  describe('sanitizeTnValue & extractTnFromInvoiceDescription', () => {
+    it('strips prefixes, placeholders and corrupted text, keeping only TN numbers', () => {
+      expect(sanitizeTnValue('331')).toBe('331');
+      expect(sanitizeTnValue('ТН №331')).toBe('331');
+      expect(sanitizeTnValue('ТН №331, №332')).toBe('331, 332');
+      expect(sanitizeTnValue('№ 272, № 273, 274')).toBe('272, 273, 274');
+      expect(sanitizeTnValue('___')).toBe('');
+      expect(sanitizeTnValue('ые услуги по маршруту')).toBe('');
+      expect(sanitizeTnValue('ые услуги по маршруту Екатеринбург-В.Салда. ТН №331')).toBe('331');
+    });
+
+    it('extracts TN from saved invoice description for next-number calculation', () => {
+      const desc =
+        'Транспортные услуги по маршруту Екатеринбург-В.Салда. ТН №331, а/м Валдай №У883АР96, вод. Никифоров Д.В. Договор №10676';
+      const extracted = extractTnFromInvoiceDescription(desc);
+      expect(extracted).toBe('331');
+      expect(computeNextSequentialNumber([extracted], null)).toBe('332');
     });
   });
 

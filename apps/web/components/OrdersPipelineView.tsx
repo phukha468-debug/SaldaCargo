@@ -19,7 +19,9 @@ import {
   LAST_INVOICE_NUMBER_STORAGE_KEY,
   LAST_TN_NUMBER_STORAGE_KEY,
   computeNextSequentialNumber,
+  extractTnFromInvoiceDescription,
   readStoredNumber,
+  sanitizeTnValue,
   saveMaxStoredNumber,
 } from '@/features/orders/invoiceTemplateUtils';
 import {
@@ -143,7 +145,11 @@ export function OrdersPipelineView() {
 
   const getNextWaybillNumber = () =>
     computeNextSequentialNumber(
-      orders.flatMap((o) => [o.billing_docs?.waybill_number, o.waybill_number]),
+      orders.flatMap((o) => [
+        sanitizeTnValue(o.billing_docs?.waybill_number),
+        sanitizeTnValue(o.waybill_number),
+        extractTnFromInvoiceDescription(o.billing_docs?.invoice_description),
+      ]),
       readStoredNumber(LAST_TN_NUMBER_STORAGE_KEY),
     );
 
@@ -151,7 +157,7 @@ export function OrdersPipelineView() {
     const cur = order.billing_docs || {};
     const type = cur.waybill_type || 'paper';
     setWaybillTypeInput(type);
-    const existingTn = (cur.waybill_number || order.waybill_number || '').trim();
+    const existingTn = sanitizeTnValue(cur.waybill_number) || sanitizeTnValue(order.waybill_number);
     setWaybillNumberInput(existingTn || getNextWaybillNumber());
     setWaybillDeliveredInput(
       type === 'etrn' ? Boolean(cur.etrn_signed_edo) : Boolean(cur.tn_driver_delivered ?? true),
