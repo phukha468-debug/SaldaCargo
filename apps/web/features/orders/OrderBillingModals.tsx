@@ -1,8 +1,18 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { OrderDriverOption, OrderItem, OrderVehicleOption } from './types';
 import { formatRouteSummary, getOrderEffectiveClientName } from './utils';
+import {
+  DEFAULT_INVOICE_CITIES,
+  LAST_TN_NUMBER_STORAGE_KEY,
+  type InvoiceTemplateParts,
+  formatInvoiceDescriptionFromParts,
+  parseInvoiceDescriptionToParts,
+  saveMaxStoredNumber,
+  splitRouteEndpoints,
+  stripLeadingCityPrefix,
+} from './invoiceTemplateUtils';
 
 const LAST_SELLER_STORAGE_KEY = 'salda_last_invoice_seller_id';
 const SELLER_BY_CLIENT_PREFIX = 'salda_invoice_seller_';
@@ -17,13 +27,115 @@ interface LoadingPointOption {
   structured_address?: { city?: string } | null;
 }
 
-interface InvoiceTemplateParts {
-  routeFrom: string;
-  routeTo: string;
-  tn: string;
-  vehicle: string;
-  driver: string;
-  contract: string;
+function CityComboInput({
+  value,
+  options,
+  placeholder,
+  hasError,
+  onChange,
+}: {
+  value: string;
+  options: string[];
+  placeholder: string;
+  hasError: boolean;
+  onChange: (val: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+        setShowAll(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [open]);
+
+  const query = value.trim().toLowerCase();
+  const isExactOption = options.some((opt) => opt.toLowerCase() === query);
+  const filtered =
+    showAll || !query || isExactOption
+      ? options
+      : options.filter((opt) => opt.toLowerCase().includes(query));
+
+  return (
+    <div ref={containerRef} className="relative w-full min-w-0">
+      <div className="relative flex items-center">
+        <input
+          type="text"
+          value={value}
+          onFocus={() => {
+            setOpen(true);
+            setShowAll(false);
+          }}
+          onChange={(e) => {
+            onChange(e.target.value);
+            setOpen(true);
+            setShowAll(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setOpen(false);
+              setShowAll(false);
+            }
+          }}
+          placeholder={placeholder}
+          className={`w-full min-w-0 bg-white border rounded pl-2 pr-5 py-1 text-[11.5px] text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 ${
+            hasError ? 'border-amber-400' : 'border-slate-300'
+          }`}
+        />
+        <button
+          type="button"
+          tabIndex={-1}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            setOpen((prev) => {
+              const next = !prev;
+              setShowAll(next);
+              return next;
+            });
+          }}
+          title="Выбрать город из списка"
+          className="absolute right-0.5 px-1 py-0.5 text-[10px] text-slate-400 hover:text-slate-700 cursor-pointer"
+        >
+          ▾
+        </button>
+      </div>
+      {open && filtered.length > 0 && (
+        <div className="absolute left-0 right-0 top-full mt-0.5 bg-white border border-slate-300 rounded-md shadow-lg z-30 max-h-44 overflow-y-auto py-0.5">
+          {filtered.map((city) => {
+            const isDefault = (DEFAULT_INVOICE_CITIES as readonly string[]).includes(city);
+            const isSelected = city.toLowerCase() === query;
+            return (
+              <button
+                key={city}
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  onChange(city);
+                  setOpen(false);
+                  setShowAll(false);
+                }}
+                className={`w-full text-left px-2 py-1 text-[11px] flex items-center justify-between gap-1 cursor-pointer ${
+                  isSelected
+                    ? 'bg-indigo-50 text-indigo-700 font-bold'
+                    : 'text-slate-800 hover:bg-slate-100'
+                }`}
+              >
+                <span className="truncate">{city}</span>
+                {isDefault && <span className="text-[9px] text-slate-400 shrink-0">осн.</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function extractShortVehicleBrand(raw: string | null | undefined): string {
@@ -42,63 +154,6 @@ function formatVehicleLabel(brandRaw?: string | null, regRaw?: string | null): s
   if (brand && reg) return `${brand} №${reg}`;
   if (reg) return `№${reg}`;
   return brand;
-}
-
-function splitRouteEndpoints(raw: string): { from: string; to: string } {
-  const clean = raw.trim();
-  if (!clean) return { from: '', to: '' };
-  const arrowParts = clean
-    .split(/\s*(?:→|->)\s*/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (arrowParts.length >= 2) {
-    return { from: arrowParts[0] || '', to: arrowParts[arrowParts.length - 1] || '' };
-  }
-  const dashIdx = clean.indexOf('-');
-  if (dashIdx > 0 && dashIdx < clean.length - 1) {
-    return {
-      from: clean.slice(0, dashIdx).trim(),
-      to: clean.slice(dashIdx + 1).trim(),
-    };
-  }
-  return { from: clean, to: '' };
-}
-
-function formatInvoiceDescriptionFromParts(parts: InvoiceTemplateParts): string {
-  const from = parts.routeFrom.trim();
-  const to = parts.routeTo.trim();
-  const route = from && to ? `${from}-${to}` : from || to || '___';
-  const tn = parts.tn.trim() || '___';
-  const vehicle = parts.vehicle.trim() || '___';
-  const driver = parts.driver.trim() || '___';
-  const contract = parts.contract.trim();
-  const base = `Транспортные услуги по маршруту ${route}. ТН №${tn}, а/м ${vehicle}, вод. ${driver}.`;
-  return contract ? `${base} Договор №${contract}` : `${base} Договор №___`;
-}
-
-function parseInvoiceDescriptionToParts(
-  text: string,
-  fallback: InvoiceTemplateParts,
-): InvoiceTemplateParts {
-  const clean = text.trim();
-  if (!clean) return fallback;
-
-  const routeMatch = clean.match(/по маршруту\s+(.+?)(?:\.\s*ТН|\s+ТН)/i);
-  const tnMatch = clean.match(/ТН\s*№?\s*(.+?)(?:,\s*а[\\/]м|\s+а[\\/]м)/i);
-  const vehicleMatch = clean.match(/а[\\/]м\s+(.+?)(?:,\s*вод\.|\s+вод\.)/i);
-  const driverMatch = clean.match(/вод\.\s*([^.,]+?)(?:\.|\s+Договор|$)/i);
-  const contractMatch = clean.match(/Договор\s*№?\s*([^\s.,]+)/i);
-
-  const parsedRoute = routeMatch?.[1]?.trim() ? splitRouteEndpoints(routeMatch[1].trim()) : null;
-
-  return {
-    routeFrom: parsedRoute?.from || fallback.routeFrom,
-    routeTo: parsedRoute?.to || fallback.routeTo,
-    tn: tnMatch?.[1]?.trim() || fallback.tn,
-    vehicle: vehicleMatch?.[1]?.trim() || fallback.vehicle,
-    driver: driverMatch?.[1]?.trim() || fallback.driver,
-    contract: contractMatch?.[1]?.trim() || fallback.contract,
-  };
 }
 
 function buildInitialVehicleLabel(order: OrderItem): string {
@@ -120,6 +175,7 @@ interface LegalEntityOption {
 export interface InvoiceFormDetails {
   sellerId: string | null;
   description: string;
+  waybillNumber?: string;
   unit: string;
   quantity: number;
   unitPrice: string;
@@ -139,6 +195,7 @@ export function InvoiceDocModal({
   vehicles = [],
   drivers = [],
   loadingPoints = [],
+  suggestedNextTn = '',
   invoiceNumberInput,
   setInvoiceNumberInput,
   invoiceDateInput,
@@ -150,6 +207,7 @@ export function InvoiceDocModal({
   vehicles?: OrderVehicleOption[];
   drivers?: OrderDriverOption[];
   loadingPoints?: unknown[];
+  suggestedNextTn?: string;
   invoiceNumberInput: string;
   setInvoiceNumberInput: (v: string) => void;
   invoiceDateInput: string;
@@ -191,7 +249,7 @@ export function InvoiceDocModal({
     const routeTo =
       fromOrder.to || order.unloading_address_json?.city?.trim() || savedRoute?.to?.trim() || '';
 
-    const tn = (docs.waybill_number || order.waybill_number || '').trim();
+    const tn = (docs.waybill_number || order.waybill_number || suggestedNextTn || '').trim();
     const vehicle = buildInitialVehicleLabel(order);
     const driver =
       (order.driver?.full_name || order.driver?.name || '').trim().split(/\s+/)[0] || '';
@@ -205,7 +263,7 @@ export function InvoiceDocModal({
     }
     const contract = (order.client?.default_contract_number || storedContract || '').trim();
     return { routeFrom, routeTo, tn, vehicle, driver, contract };
-  }, [order, docs.waybill_number, clientStorageKey, routeByClientKey]);
+  }, [order, docs.waybill_number, suggestedNextTn, clientStorageKey, routeByClientKey]);
 
   const vehicleOptions = useMemo(() => {
     const set = new Set<string>();
@@ -230,7 +288,11 @@ export function InvoiceDocModal({
   }, [drivers, order]);
 
   const cityOptions = useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(DEFAULT_INVOICE_CITIES);
+    const addClean = (raw: string | null | undefined) => {
+      const cleaned = stripLeadingCityPrefix(raw || '');
+      if (cleaned) set.add(cleaned);
+    };
     if (typeof window !== 'undefined') {
       try {
         const raw = window.localStorage.getItem(RECENT_CITIES_STORAGE_KEY);
@@ -238,7 +300,7 @@ export function InvoiceDocModal({
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed)) {
             for (const c of parsed) {
-              if (typeof c === 'string' && c.trim()) set.add(c.trim());
+              if (typeof c === 'string') addClean(c);
             }
           }
         }
@@ -246,13 +308,12 @@ export function InvoiceDocModal({
         // ignore
       }
     }
-    if (orderDefaultParts.routeFrom) set.add(orderDefaultParts.routeFrom);
-    if (orderDefaultParts.routeTo) set.add(orderDefaultParts.routeTo);
+    addClean(orderDefaultParts.routeFrom);
+    addClean(orderDefaultParts.routeTo);
     for (const rawLp of loadingPoints) {
       if (!rawLp || typeof rawLp !== 'object') continue;
       const lp = rawLp as LoadingPointOption;
-      const city = lp.city?.trim() || lp.structured_address?.city?.trim() || '';
-      if (city) set.add(city);
+      addClean(lp.city || lp.structured_address?.city || '');
     }
     return Array.from(set);
   }, [loadingPoints, orderDefaultParts.routeFrom, orderDefaultParts.routeTo]);
@@ -409,8 +470,8 @@ export function InvoiceDocModal({
         // ignore
       }
     }
-    const fromVal = tplParts.routeFrom.trim();
-    const toVal = tplParts.routeTo.trim();
+    const fromVal = stripLeadingCityPrefix(tplParts.routeFrom);
+    const toVal = stripLeadingCityPrefix(tplParts.routeTo);
     if (routeByClientKey && (fromVal || toVal)) {
       try {
         window.localStorage.setItem(routeByClientKey, JSON.stringify({ from: fromVal, to: toVal }));
@@ -430,9 +491,14 @@ export function InvoiceDocModal({
         // ignore
       }
     }
+    const tnVal = tplParts.tn.trim();
+    if (tnVal) {
+      saveMaxStoredNumber(LAST_TN_NUMBER_STORAGE_KEY, tnVal);
+    }
     return {
       sellerId: sellerId || null,
       description: description.trim() || defaultDescription,
+      waybillNumber: tnVal || undefined,
       unit: unit.trim(),
       quantity: safeQty,
       unitPrice: normalizeDecimalInput(priceInput || amountInput || '0'),
@@ -561,15 +627,12 @@ export function InvoiceDocModal({
                   1. Маршрут (Откуда — Куда)
                 </label>
                 <div className="flex items-center gap-1">
-                  <input
-                    type="text"
-                    list="invoice-city-options"
+                  <CityComboInput
                     value={tplParts.routeFrom}
-                    onChange={(e) => updateTemplateField('routeFrom', e.target.value)}
+                    options={cityOptions}
                     placeholder="Погрузка (город)"
-                    className={`w-full min-w-0 bg-white border rounded px-2 py-1 text-[11.5px] text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 ${
-                      !tplParts.routeFrom.trim() ? 'border-amber-400' : 'border-slate-300'
-                    }`}
+                    hasError={!tplParts.routeFrom.trim()}
+                    onChange={(val) => updateTemplateField('routeFrom', val)}
                   />
                   <button
                     type="button"
@@ -589,22 +652,14 @@ export function InvoiceDocModal({
                   >
                     ⇄
                   </button>
-                  <input
-                    type="text"
-                    list="invoice-city-options"
+                  <CityComboInput
                     value={tplParts.routeTo}
-                    onChange={(e) => updateTemplateField('routeTo', e.target.value)}
+                    options={cityOptions}
                     placeholder="Выгрузка (город)"
-                    className={`w-full min-w-0 bg-white border rounded px-2 py-1 text-[11.5px] text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 ${
-                      !tplParts.routeTo.trim() ? 'border-amber-400' : 'border-slate-300'
-                    }`}
+                    hasError={!tplParts.routeTo.trim()}
+                    onChange={(val) => updateTemplateField('routeTo', val)}
                   />
                 </div>
-                <datalist id="invoice-city-options">
-                  {cityOptions.map((c) => (
-                    <option key={c} value={c} />
-                  ))}
-                </datalist>
               </div>
               <div className="col-span-4">
                 <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">

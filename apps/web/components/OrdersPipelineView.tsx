@@ -16,6 +16,13 @@ import { CreateSmartOrderModal } from '@/features/orders/smart-order/CreateSmart
 import type { BillingDocsWorkflow, OrderItem, PipelineFolderId } from '@/features/orders/types';
 import { useOrdersPipelineData } from '@/features/orders/useOrdersPipelineData';
 import {
+  LAST_INVOICE_NUMBER_STORAGE_KEY,
+  LAST_TN_NUMBER_STORAGE_KEY,
+  computeNextSequentialNumber,
+  readStoredNumber,
+  saveMaxStoredNumber,
+} from '@/features/orders/invoiceTemplateUtils';
+import {
   formatMonthLabel,
   getFolderOrders,
   getOrderEffectiveClientName,
@@ -128,11 +135,24 @@ export function OrdersPipelineView() {
     setRateModalOrder,
   });
 
+  const getNextInvoiceNumber = () =>
+    computeNextSequentialNumber(
+      orders.map((o) => o.billing_docs?.invoice_number),
+      readStoredNumber(LAST_INVOICE_NUMBER_STORAGE_KEY),
+    );
+
+  const getNextWaybillNumber = () =>
+    computeNextSequentialNumber(
+      orders.flatMap((o) => [o.billing_docs?.waybill_number, o.waybill_number]),
+      readStoredNumber(LAST_TN_NUMBER_STORAGE_KEY),
+    );
+
   const handleOpenWaybillModal = (order: OrderItem) => {
     const cur = order.billing_docs || {};
     const type = cur.waybill_type || 'paper';
     setWaybillTypeInput(type);
-    setWaybillNumberInput(cur.waybill_number || order.waybill_number || '');
+    const existingTn = (cur.waybill_number || order.waybill_number || '').trim();
+    setWaybillNumberInput(existingTn || getNextWaybillNumber());
     setWaybillDeliveredInput(
       type === 'etrn' ? Boolean(cur.etrn_signed_edo) : Boolean(cur.tn_driver_delivered ?? true),
     );
@@ -143,12 +163,16 @@ export function OrdersPipelineView() {
     if (!waybillModalOrder) return;
     const { order } = waybillModalOrder;
     const cur = order.billing_docs || {};
+    const trimmedTn = waybillNumberInput.trim();
+    if (!isReset && trimmedTn) {
+      saveMaxStoredNumber(LAST_TN_NUMBER_STORAGE_KEY, trimmedTn);
+    }
     billingDocsMutation.mutate({
       orderId: order.id,
       docs: {
         ...cur,
         waybill_type: waybillTypeInput,
-        waybill_number: isReset ? null : waybillNumberInput.trim() || null,
+        waybill_number: isReset ? null : trimmedTn || null,
         tn_driver_delivered: isReset
           ? false
           : waybillTypeInput === 'paper'
@@ -204,7 +228,8 @@ export function OrdersPipelineView() {
 
   const handleOpenInvoiceModal = (order: OrderItem, initialStep5 = false) => {
     const cur = order.billing_docs || {};
-    setInvoiceNumberInput(cur.invoice_number || '');
+    const existingInvoiceNum = (cur.invoice_number || '').trim();
+    setInvoiceNumberInput(existingInvoiceNum || getNextInvoiceNumber());
     setInvoiceDateInput(cur.invoice_date || new Date().toISOString().slice(0, 10));
     setInvoiceModalOrder({ order, initialStep5 });
   };
@@ -231,6 +256,7 @@ export function OrdersPipelineView() {
         ? {
             invoice_seller_id: details.sellerId,
             invoice_description: details.description,
+            ...(details.waybillNumber ? { waybill_number: details.waybillNumber } : {}),
             invoice_unit: details.unit,
             invoice_qty: details.quantity,
             invoice_price: details.unitPrice,
@@ -247,6 +273,12 @@ export function OrdersPipelineView() {
     const printWin = openPdf ? window.open('about:blank', '_blank') : null;
     try {
       await billingDocsMutation.mutateAsync({ orderId: order.id, docs: updatedDocs });
+      if (isIssued) {
+        saveMaxStoredNumber(LAST_INVOICE_NUMBER_STORAGE_KEY, trimmed);
+        if (details?.waybillNumber) {
+          saveMaxStoredNumber(LAST_TN_NUMBER_STORAGE_KEY, details.waybillNumber);
+        }
+      }
       setInvoiceModalOrder(null);
       if (openPdf) {
         const invoiceUrl = `/api/orders/${order.id}/docs/invoice`;
@@ -545,6 +577,7 @@ export function OrdersPipelineView() {
           vehicles={vehicles}
           drivers={drivers}
           loadingPoints={loadingPoints}
+          suggestedNextTn={getNextWaybillNumber()}
           invoiceNumberInput={invoiceNumberInput}
           setInvoiceNumberInput={setInvoiceNumberInput}
           invoiceDateInput={invoiceDateInput}
