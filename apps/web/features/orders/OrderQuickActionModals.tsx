@@ -1,5 +1,6 @@
 'use client';
 
+import { formatPhone } from '@saldacargo/shared';
 import type { OrderDriverOption, OrderItem, OrderVehicleOption } from './types';
 
 export function QuickRateModal({
@@ -201,7 +202,7 @@ export function AssignVehicleModal({
               <option value="">-- Выберите водителя --</option>
               {drivers.map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.name} {d.phone ? `(${d.phone})` : ''}
+                  {d.name} {d.phone ? `(${formatPhone(d.phone)})` : ''}
                 </option>
               ))}
             </select>

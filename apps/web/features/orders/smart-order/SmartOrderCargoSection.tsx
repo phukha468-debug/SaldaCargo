@@ -1,6 +1,7 @@
 'use client';
 
 import type React from 'react';
+import { formatPhone } from '@saldacargo/shared';
 import { OrderCounterpartySelect } from '../OrderCounterpartySelect';
 import type {
   ClientOrderPart,
@@ -328,7 +329,7 @@ export function SmartOrderCargoSection({
             <option value="">-- Назначить позже --</option>
             {drivers.map((d) => (
               <option key={d.id} value={d.id}>
-                {d.name} {d.phone ? `(${d.phone})` : ''}
+                {d.name} {d.phone ? `(${formatPhone(d.phone)})` : ''}
               </option>
             ))}
           </select>

@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
 import { NextResponse } from 'next/server';
+import { normalizePhoneOrNull } from '@saldacargo/shared';
 import { invalidateCounterpartiesCache } from '../route';
 
 /** PATCH /api/counterparties/[id] — обновить контрагента */
@@ -38,7 +39,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (body.name !== undefined) update.name = body.name.trim();
     if (body.type !== undefined) update.type = body.type;
     if (body.client_role !== undefined) update.client_role = body.client_role;
-    if (body.phone !== undefined) update.phone = body.phone?.trim() || null;
+    if (body.phone !== undefined) update.phone = normalizePhoneOrNull(body.phone);
     if (body.email !== undefined) update.email = body.email?.trim() || null;
     if (body.credit_limit !== undefined) update.credit_limit = body.credit_limit || null;
     if (body.notes !== undefined) update.notes = body.notes?.trim() || null;

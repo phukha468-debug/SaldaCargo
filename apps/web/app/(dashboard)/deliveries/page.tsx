@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { formatPhone } from '@saldacargo/shared';
 
 type DeliveryOrder = {
   id: string;
@@ -302,7 +303,7 @@ export default function DeliveriesPage() {
                           href={`tel:${phone}`}
                           className="text-[11px] font-mono text-blue-600 hover:underline"
                         >
-                          {phone}
+                          {phone !== '---' ? formatPhone(phone) : phone}
                         </a>
                       </td>
                       <td className="py-3 px-4 text-right">

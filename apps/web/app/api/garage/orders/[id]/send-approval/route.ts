@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
 import { NextResponse } from 'next/server';
-import { isEnvConfigError, requireMaxBotEnv } from '@saldacargo/shared';
+import { formatPhone, isEnvConfigError, requireMaxBotEnv } from '@saldacargo/shared';
 
 // ID Александра Нигамедьянова в MAX Messenger
 const ALEX_MAX_USER_ID = '76489387';
@@ -68,7 +68,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
 
     const clientText = order.client_name
-      ? `${order.client_name}${order.client_phone ? ` (${order.client_phone})` : ''}`
+      ? `${order.client_name}${order.client_phone ? ` (${formatPhone(order.client_phone)})` : ''}`
       : null;
 
     const mechanicName = (order.mechanic as any)?.name ?? null;

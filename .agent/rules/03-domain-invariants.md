@@ -46,7 +46,9 @@
 ## 8. Критические кросс-инварианты рейсов и дебиторки
 
 1. **Апрув рейса:** одновременно переводит `trips.lifecycle_status = 'approved'` И все его `trip_orders.lifecycle_status = 'approved'`.
-2. **Возврат рейса на доработку:** переводит `trips.lifecycle_status = 'returned'`, откатывает `trip_orders.lifecycle_status = 'draft'` и очищает итоговый одометр.
-3. **Синхронность ревью:** рейсы со статусом `completed` и `lifecycle_status IN ('draft', 'returned')` синхронно отображаются и в разделе `/review`, и в папке «На ревью» конвейера заявок.
+2. **Возврат рейса на доработку:** выполняется единым сервисом `returnTripToRevision()` (`@saldacargo/domain-service`) — переводит `trips.status = 'in_progress'`, `trips.lifecycle_status = 'returned'`, очищает `odometer_end` и `ended_at`, откатывает `trip_orders.lifecycle_status = 'draft'` и `orders.status = 'in_progress'`. В БД действует CHECK-инвариант `NOT (status = 'completed' AND lifecycle_status = 'returned')`.
+3. **Синхронность ревью и активных рейсов:**
+   - В разделе `/review`, счётчиках ревью и папке «На ревью» конвейера заявок отображаются строго рейсы с `status = 'completed'` и `lifecycle_status = 'draft'`.
+   - Возвращённые на доработку рейсы (`status = 'in_progress'`, `lifecycle_status = 'returned'`) отображаются в «Активных» (Web + MiniApp) с бейджем «Доработка» и в кабинете водителя до повторной сдачи на ревью.
 4. **Погашение дебиторки:** одновременно переводит `settlement_status = 'completed'` И создаёт `income`-транзакцию в журнале.
 5. **Отменённые рейсы:** во всех списках и расчётах водителя всегда фильтровать `neq('lifecycle_status', 'cancelled')`.

@@ -23,6 +23,7 @@ export async function GET() {
   // Параллельный запуск всех независимых запросов к БД в один такт
   const [
     activeTripRes,
+    returnedTripsRes,
     reviewTripsRes,
     recentTripsRes,
     cashTripsRes,
@@ -31,23 +32,37 @@ export async function GET() {
     pendingPayrollCountRes,
     holdsRes,
   ] = await Promise.all([
-    // 1. Активный рейс (только in_progress и не отменённые, строго 1 самый свежий)
+    // 1. Активный рейс (in_progress + draft, строго 1 самый свежий; возвращённые идут отдельным списком)
     supabase
       .from('trips')
       .select(
         `
-        id, trip_number, status, started_at, trip_type,
+        id, trip_number, status, lifecycle_status, started_at, trip_type,
         asset:assets(short_name, reg_number)
       `,
       )
       .eq('driver_id', driverId)
       .eq('status', 'in_progress')
-      .neq('lifecycle_status', 'cancelled')
+      .eq('lifecycle_status', 'draft')
       .order('started_at', { ascending: false })
       .limit(1)
       .maybeSingle() as any,
 
-    // 2. Рейсы на ревью (завершены водителем или возвращены на исправление директором)
+    // 1b. Рейсы, возвращённые на доработку (в т.ч. легаси completed + returned до миграции)
+    supabase
+      .from('trips')
+      .select(
+        `
+        id, trip_number, status, lifecycle_status, started_at, ended_at, driver_note,
+        asset:assets(short_name),
+        trip_orders(amount, driver_pay, lifecycle_status)
+      `,
+      )
+      .eq('driver_id', driverId)
+      .eq('lifecycle_status', 'returned')
+      .order('started_at', { ascending: false }) as any,
+
+    // 2. Рейсы на ревью (завершены водителем, ожидают проверки)
     supabase
       .from('trips')
       .select(
@@ -59,7 +74,7 @@ export async function GET() {
       )
       .eq('driver_id', driverId)
       .eq('status', 'completed')
-      .in('lifecycle_status', ['draft', 'returned'])
+      .eq('lifecycle_status', 'draft')
       .order('started_at', { ascending: false }) as any,
 
     // 3. Последние 3 рейса (не активные)
@@ -186,8 +201,11 @@ export async function GET() {
     )
     .reduce((sum: number, o: any) => sum + parseFloat(o.driver_pay), 0);
 
+  const returnedTrips = returnedTripsRes.data ?? [];
+
   return NextResponse.json({
     activeTrip,
+    returnedTrips,
     reviewTrips: reviewTrips ?? [],
     recentTrips: recentTrips ?? [],
     accountableBalance,

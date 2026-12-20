@@ -2,7 +2,7 @@
 
 import { useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Button } from '@saldacargo/ui';
+import { Button, PhoneInput } from '@saldacargo/ui';
 
 function LoginForm() {
   const [phone, setPhone] = useState('');
@@ -63,13 +63,12 @@ function LoginForm() {
             >
               Номер телефона
             </label>
-            <input
+            <PhoneInput
               id="phone"
-              type="tel"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               required
-              placeholder="+7 922 000 0000"
+              placeholder="+7 (922) 000-00-00"
               className="w-full rounded-xl border border-slate-600 bg-slate-900 px-4 py-3 text-sm text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
             />
           </div>

@@ -171,7 +171,7 @@ export default function ReviewPage() {
     staleTime: 60000,
     queryFn: async () => {
       if (mode === 'active') {
-        const res = await fetch('/api/trips?status=in_progress&lifecycle=draft');
+        const res = await fetch('/api/trips?status=in_progress');
         if (!res.ok) throw new Error('Ошибка загрузки');
         return res.json();
       }

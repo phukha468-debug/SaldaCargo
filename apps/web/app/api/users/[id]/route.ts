@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
-import { encryptPin, hashPin, isHashedPin } from '@saldacargo/shared';
+import { encryptPin, hashPin, isHashedPin, normalizePhoneOrNull } from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -36,6 +36,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       if (key in body) update[key] = body[key];
     }
     if (update.name) update.name = update.name.trim();
+    if ('phone' in update) update.phone = normalizePhoneOrNull(update.phone);
     if ('pin_code' in update) {
       const rawPin = update.pin_code ? String(update.pin_code).trim() : null;
       if (!rawPin) {

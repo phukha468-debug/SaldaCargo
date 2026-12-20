@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
-import { cleanOrderNotes } from '@saldacargo/shared';
+import { cleanOrderNotes, formatPhone } from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -114,7 +114,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 <div class="header">
   <div>
     <div class="company-name">${companyName}</div>
-    <div class="company-sub">${companyAddress}${companyPhone ? ' · ' + companyPhone : ''}</div>
+    <div class="company-sub">${companyAddress}${companyPhone ? ' · ' + formatPhone(companyPhone) : ''}</div>
   </div>
   <div class="doc-title">
     <h1>${title}</h1>
@@ -125,7 +125,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   <div class="info-row"><span class="info-label">Транспортное средство:</span><span class="info-value">${vehicle || '—'}</span></div>
   <div class="info-row"><span class="info-label">Заказчик:</span><span class="info-value">${order.client_name || (isOwn ? 'Собственный ТС' : '—')}</span></div>
   <div class="info-row"><span class="info-label">Пробег (вход / выход):</span><span class="info-value">${[order.odometer_start ? 'Заезд: ' + order.odometer_start.toLocaleString('ru-RU') + ' км' : null, order.odometer_end ? 'Выезд: ' + order.odometer_end.toLocaleString('ru-RU') + ' км' : null].filter(Boolean).join(' → ') || '—'}</span></div>
-  <div class="info-row"><span class="info-label">Телефон:</span><span class="info-value">${order.client_phone || '—'}</span></div>
+  <div class="info-row"><span class="info-label">Телефон:</span><span class="info-value">${order.client_phone ? formatPhone(order.client_phone) : '—'}</span></div>
   <div class="info-row"><span class="info-label">Исполнитель(и):</span><span class="info-value">${mechanics || '—'}</span></div>
   <div class="info-row"><span class="info-label">Ставка нормачаса:</span><span class="info-value">${hourlyRate.toLocaleString('ru-RU')} ₽/н·ч</span></div>
 </div>`;

@@ -1,3 +1,5 @@
+import { formatPhone } from '@saldacargo/shared';
+
 export interface CompanySignatureInfo {
   organizationName: string;
   legalEntityName?: string | null;
@@ -59,7 +61,7 @@ export function buildDefaultPassBody(input: {
     'Направляем пакет документов для оформления пропуска на въезд:',
   ];
   if (input.driverName?.trim()) {
-    const phonePart = input.driverPhone?.trim() ? ` (${input.driverPhone.trim()})` : '';
+    const phonePart = input.driverPhone?.trim() ? ` (${formatPhone(input.driverPhone)})` : '';
     lines.push(`• Водитель: ${input.driverName.trim()}${phonePart}`);
   }
   if (input.assetRegNumber?.trim() || input.assetShortName?.trim()) {

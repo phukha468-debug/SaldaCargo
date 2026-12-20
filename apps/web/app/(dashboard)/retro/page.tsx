@@ -7,9 +7,12 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button } from '@saldacargo/ui';
-import { cn } from '@saldacargo/ui';
-import { isPrivateClientCounterparty, validateTripOrderInput } from '@saldacargo/shared';
+import { Button, cn, PhoneInput } from '@saldacargo/ui';
+import {
+  formatPhone,
+  isPrivateClientCounterparty,
+  validateTripOrderInput,
+} from '@saldacargo/shared';
 
 /* ─────────────────────────────────────────────────────────────────────────────
    1. LOADER SELECT DROPDOWN
@@ -372,7 +375,9 @@ function ClientSelectDropdown({ value, onChange, counterparties }: ClientSelectD
           </span>
           <div className="truncate">
             <div className="truncate font-bold text-slate-800">{cp.name}</div>
-            {cp.phone && <div className="text-[10px] text-slate-400 font-normal">{cp.phone}</div>}
+            {cp.phone && (
+              <div className="text-[10px] text-slate-400 font-normal">{formatPhone(cp.phone)}</div>
+            )}
           </div>
         </div>
 
@@ -439,7 +444,7 @@ function ClientSelectDropdown({ value, onChange, counterparties }: ClientSelectD
               </span>
               {selectedCp?.phone && (
                 <span className="text-[10px] text-slate-400 ml-1.5 font-normal">
-                  ({selectedCp.phone})
+                  ({formatPhone(selectedCp.phone)})
                 </span>
               )}
             </div>
@@ -517,11 +522,10 @@ function ClientSelectDropdown({ value, onChange, counterparties }: ClientSelectD
                     <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
                       Телефон (опционально)
                     </label>
-                    <input
-                      type="text"
+                    <PhoneInput
                       value={newPhone}
                       onChange={(e) => setNewPhone(e.target.value)}
-                      placeholder="+7 900 000-00-00"
+                      placeholder="+7 (900) 000-00-00"
                       className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-1 focus:ring-sky-500"
                     />
                   </div>

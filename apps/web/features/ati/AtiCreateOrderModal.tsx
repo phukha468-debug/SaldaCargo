@@ -2,6 +2,7 @@
 
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
+import { PhoneInput } from '@saldacargo/ui';
 import type { AtiCounterpartyOption } from './types';
 
 export function AtiCreateOrderModal({
@@ -274,9 +275,8 @@ export function AtiCreateOrderModal({
                     onChange={(e) => setNewCpInn(e.target.value)}
                     className="w-full px-2.5 py-1 border border-indigo-200 rounded-lg text-xs"
                   />
-                  <input
-                    type="text"
-                    placeholder="Телефон"
+                  <PhoneInput
+                    placeholder="+7 (999) 000-00-00"
                     value={newCpPhone}
                     onChange={(e) => setNewCpPhone(e.target.value)}
                     className="w-full px-2.5 py-1 border border-indigo-200 rounded-lg text-xs"

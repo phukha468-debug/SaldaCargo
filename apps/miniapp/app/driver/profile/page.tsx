@@ -3,6 +3,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { formatPhone } from '@saldacargo/shared';
 import { performLogout } from '@/lib/auth/logout';
 import ChangePinModal from '@/components/ChangePinModal';
 
@@ -75,7 +76,7 @@ export default function ProfilePage() {
       </header>
 
       <section className="space-y-3">
-        {user?.phone && <InfoRow label="Телефон" value={user.phone} />}
+        {user?.phone && <InfoRow label="Телефон" value={formatPhone(user.phone)} />}
 
         {/* Машина с возможностью смены */}
         <div className="bg-white rounded-lg p-4 border border-zinc-200 shadow-sm">

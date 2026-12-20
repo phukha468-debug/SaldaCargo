@@ -1,9 +1,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getVerifiedWebSession } from '@/lib/auth';
-import { DEFAULT_ORGANIZATION_ID } from '@saldacargo/shared';
+import {
+  DEFAULT_ORGANIZATION_ID,
+  buildIlikeOrFilter,
+  normalizePhoneOrNull,
+} from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
-import { buildIlikeOrFilter } from '@saldacargo/shared';
 
 /** GET /api/garage/sto-clients?search= */
 export async function GET(request: Request) {
@@ -102,7 +105,7 @@ export async function POST(request: Request) {
     .insert({
       organization_id: organizationId,
       name: name.trim(),
-      phone: phone?.trim() || null,
+      phone: normalizePhoneOrNull(phone),
       type: 'client',
       is_active: true,
       is_regular: true,

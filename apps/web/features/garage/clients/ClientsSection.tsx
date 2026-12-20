@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { formatPhone } from '@saldacargo/shared';
 import type { StoClient, StoClientDetail } from '../types';
 import { CreateClientModal } from './CreateClientModal';
 import { StoClientDetailView } from './StoClientDetailView';
@@ -117,7 +118,7 @@ export function ClientsSection() {
                   <span className="font-bold text-sm text-slate-900 truncate">{c.name}</span>
                   {c.phone && (
                     <span className="text-xs font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded border border-slate-200/60">
-                      📞 {c.phone}
+                      📞 {formatPhone(c.phone)}
                     </span>
                   )}
                   <span className="text-xs font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200/60">

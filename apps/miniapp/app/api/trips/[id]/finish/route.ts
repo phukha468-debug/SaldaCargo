@@ -36,7 +36,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   // 1. Получаем рейс и данные автомобиля
   const { data: trip, error: tripErr } = await (supabase.from('trips') as any)
     .select(
-      'id, organization_id, driver_id, trip_number, asset_id, odometer_start, status, trip_type, asset:assets(id, short_name, reg_number, odometer_current, asset_type:asset_types(code))',
+      'id, organization_id, driver_id, trip_number, asset_id, odometer_start, status, lifecycle_status, trip_type, asset:assets(id, short_name, reg_number, odometer_current, asset_type:asset_types(code))',
     )
     .eq('id', id)
     .maybeSingle();
@@ -47,7 +47,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   const organizationId = trip.organization_id || auth.organizationId;
 
-  if (trip.status === 'completed') {
+  if (trip.status === 'completed' && trip.lifecycle_status !== 'returned') {
     return NextResponse.json(trip);
   }
 
@@ -176,7 +176,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const { data, error } = await ((supabase.from('trips') as any)
     .update(updatePayload)
     .eq('id', id)
-    .eq('status', 'in_progress')
+    .or('status.eq.in_progress,lifecycle_status.eq.returned')
     .select()
     .maybeSingle() as any);
 

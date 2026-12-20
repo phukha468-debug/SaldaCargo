@@ -7,6 +7,7 @@ import {
   resolveKnownMasterCounterpartyId,
   cleanCounterpartySearchName,
   escapePostgrestValue,
+  normalizePhoneOrNull,
 } from '@saldacargo/shared';
 
 const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000;
@@ -569,7 +570,7 @@ export async function POST(request: Request) {
         name: cleanName,
         type: body.type || 'client',
         client_role: body.client_role || 'owner',
-        phone: body.phone?.trim() || null,
+        phone: normalizePhoneOrNull(body.phone),
         email: body.email?.trim() || null,
         credit_limit: body.credit_limit || null,
         payable_amount: body.payable_amount ? parseFloat(body.payable_amount).toFixed(2) : '0.00',

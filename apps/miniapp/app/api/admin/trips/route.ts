@@ -125,7 +125,9 @@ export async function GET(request: Request) {
   if (filter === 'review') {
     query = query.eq('status', 'completed').eq('lifecycle_status', 'draft');
   } else if (filter === 'active') {
-    query = query.eq('status', 'in_progress').neq('lifecycle_status', 'cancelled');
+    query = query
+      .neq('lifecycle_status', 'cancelled')
+      .or('status.eq.in_progress,lifecycle_status.eq.returned');
   }
 
   const { data, error } = await query;

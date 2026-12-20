@@ -1,5 +1,6 @@
 'use client';
 
+import { formatPhone } from '@saldacargo/shared';
 import type { AtiOrder } from './types';
 
 export function AtiClaimPrintModal({ order, onClose }: { order: AtiOrder; onClose: () => void }) {
@@ -62,7 +63,12 @@ export function AtiClaimPrintModal({ order, onClose }: { order: AtiOrder; onClos
                   Адрес: 620041, Свердловская обл., г. Екатеринбург, ул. Уральская, д. 1, кв. 31
                 </div>
                 <div>Почтовый адрес: 620000, г. Екатеринбург, пр-кт Ленина, стр. 39, а/я 494</div>
-                <div>Тел.: {order.counterparty_phone || '(343) 286-73-65, +7-952-147-6114'}</div>
+                <div>
+                  Тел.:{' '}
+                  {order.counterparty_phone
+                    ? formatPhone(order.counterparty_phone)
+                    : '(343) 286-73-65, +7 (952) 147-61-14'}
+                </div>
               </div>
             </div>
 

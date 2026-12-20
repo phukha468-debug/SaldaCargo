@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { cn } from '@saldacargo/ui';
+import { formatPhone } from '@saldacargo/shared';
 import { PRIORITY_COLOR, PRIORITY_LABEL, STATUS_COLOR, STATUS_LABEL } from '../../constants';
 import type { OrderDetail } from '../../types';
 
@@ -59,7 +60,9 @@ export function OrderDetailMetaSection({
           {order.client_name && (
             <p className="text-sm font-medium text-slate-800">{order.client_name}</p>
           )}
-          {order.client_phone && <p className="text-sm text-slate-500">{order.client_phone}</p>}
+          {order.client_phone && (
+            <p className="text-sm text-slate-500">{formatPhone(order.client_phone)}</p>
+          )}
         </div>
       )}
 

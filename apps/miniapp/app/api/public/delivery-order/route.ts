@@ -6,6 +6,7 @@ import {
   getMaxBotEnv,
   getYandexMapsEnv,
   checkRateLimit,
+  formatPhone,
   getClientIp,
 } from '@saldacargo/shared';
 
@@ -246,7 +247,7 @@ export async function POST(request: Request) {
         `━━━━━━━━━━━━━━━━━━━━━━━━━`,
         `📦 Номер заявки: ${orderNumber}`,
         `👤 Клиент / Организация: ${finalName}`,
-        `📞 Телефон для связи: ${finalPhone}`,
+        `📞 Телефон для связи: ${formatPhone(finalPhone)}`,
         `📍 Маршрут:`,
         `   • Откуда (Пункт А): ${finalPickup}`,
         `   • Куда (Пункт Б): ${finalDelivery}`,
@@ -296,9 +297,9 @@ export async function POST(request: Request) {
         `ИТОГО К ОПЛАТЕ: ${Number(totalPrice).toLocaleString('ru-RU')} ₽`,
         ``,
         `👤 КОНТАКТЫ:`,
-        `• Клиент: ${finalName || 'Получатель'} (${finalPhone})`,
+        `• Клиент: ${finalName || 'Получатель'} (${formatPhone(finalPhone)})`,
         managerName || managerPhone
-          ? `• Менеджер магазина: ${managerName} (${managerPhone})`
+          ? `• Менеджер магазина: ${managerName} (${formatPhone(managerPhone)})`
           : null,
         preferredTime ? `• Желаемое время: ${preferredTime}` : null,
         notes ? `• Примечание: ${notes}` : null,

@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
+import { formatPhone } from '@saldacargo/shared';
 import type { EntityDocumentRecord, PassSendBootstrapData } from '@saldacargo/domain-service';
 
 function pluralFiles(n: number): string {
@@ -35,7 +36,9 @@ function buildBody(
     'Направляем пакет документов для оформления пропуска на въезд:',
   ];
   if (driver) {
-    lines.push(`• Водитель: ${driver.name}${driver.phone ? ` (${driver.phone})` : ''}`);
+    lines.push(
+      `• Водитель: ${driver.name}${driver.phone ? ` (${formatPhone(driver.phone)})` : ''}`,
+    );
   }
   if (asset) {
     lines.push(`• ТС: ${asset.short_name}, госномер ${asset.reg_number}`);

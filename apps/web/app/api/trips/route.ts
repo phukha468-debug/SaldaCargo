@@ -87,10 +87,11 @@ export async function GET(request: Request) {
     )
     .order('started_at', { ascending: false });
 
-  // Если запрашиваем черновики для ревью — показываем завершённые в статусах draft и returned (на доработке)
-  // Защита от всплывания старых майских/архивных хвостов: на ревью выводятся только свежие рейсы (за последние 60 дней)
+  // Если запрашиваем черновики для ревью — показываем строго завершённые в статусе draft
+  // Возвращённые на доработку (returned) уходят в «Активные» до повторной сдачи водителем.
+  // Защита от всплывания старых архивных хвостов: на ревью выводятся только свежие рейсы (за последние 60 дней)
   if (lifecycle === 'draft' && !status) {
-    query = query.in('lifecycle_status', ['draft', 'returned']).eq('status', 'completed');
+    query = query.eq('lifecycle_status', 'draft').eq('status', 'completed');
     if (!date && !month && !weekStart) {
       const sixtyDaysAgo = new Date(Date.now() - 60 * 24 * 3600 * 1000).toISOString();
       query = query.gte('created_at', sixtyDaysAgo);
@@ -100,6 +101,10 @@ export async function GET(request: Request) {
     if (status) {
       query = query.eq('status', status);
     }
+  } else if (status === 'in_progress') {
+    query = query
+      .neq('lifecycle_status', 'cancelled')
+      .or('status.eq.in_progress,lifecycle_status.eq.returned');
   } else if (status) {
     query = query.eq('status', status);
   }

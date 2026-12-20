@@ -1,5 +1,6 @@
 'use client';
 
+import { formatPhone } from '@saldacargo/shared';
 import type { ClientOrderPart, OrderItem, OrderRouteEntry } from './types';
 import { isTelematicsRouteStop } from './utils';
 
@@ -342,7 +343,9 @@ export function OrderDetailsCargoAndVehicle({
             </div>
             <div className="flex justify-between">
               <span className="text-slate-500">Телефон водителя:</span>
-              <span className="font-mono text-slate-700">{order.driver?.phone || '—'}</span>
+              <span className="font-mono text-slate-700">
+                {order.driver?.phone ? formatPhone(order.driver.phone) : '—'}
+              </span>
             </div>
           </div>
         </div>

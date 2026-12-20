@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useRef, useState } from 'react';
-import { cn } from '@saldacargo/ui';
+import { cn, PhoneInput } from '@saldacargo/ui';
 import type { TabOrder } from '../types';
 import { moneyVal } from '../utils';
 
@@ -194,11 +194,10 @@ export function CombinedOrderPrintModal({
               <label className="block text-[11px] font-semibold text-slate-500 mb-1">
                 Телефон клиента
               </label>
-              <input
-                type="text"
+              <PhoneInput
                 value={clientPhone}
                 onChange={(e) => setClientPhone(e.target.value)}
-                placeholder="+7 ..."
+                placeholder="+7 (999) 000-00-00"
                 className="w-full text-xs border border-slate-200 rounded-lg px-2.5 py-2 focus:outline-hidden focus:border-sky-400"
               />
             </div>

@@ -69,7 +69,7 @@ export async function GET(request?: Request) {
           .select('id', { count: 'exact', head: true })
           .eq('organization_id', organizationId)
           .eq('status', 'completed')
-          .in('lifecycle_status', ['draft', 'returned']),
+          .eq('lifecycle_status', 'draft'),
 
         (supabase as any)
           .from('transactions')

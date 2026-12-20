@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { cn } from '@saldacargo/ui';
+import { formatPhone } from '@saldacargo/shared';
 import type { VehicleDetail } from '../types';
 import { ruleAlert } from '../utils';
 import { VehicleCardTabs } from './VehicleCardTabs';
@@ -98,7 +99,9 @@ export function VehicleCard({ detail, onUpdate }: { detail: VehicleDetail; onUpd
               <div className="mt-2 text-sm text-slate-600">
                 Клиент: <span className="font-semibold">{vehicle.counterparty.name}</span>
                 {vehicle.counterparty.phone && (
-                  <span className="text-slate-400 ml-2">{vehicle.counterparty.phone}</span>
+                  <span className="text-slate-400 ml-2">
+                    {formatPhone(vehicle.counterparty.phone)}
+                  </span>
                 )}
               </div>
             )}

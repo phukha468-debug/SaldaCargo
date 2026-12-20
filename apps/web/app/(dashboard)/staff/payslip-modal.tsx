@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
+import { formatPhone } from '@saldacargo/shared';
 import type { PayrollUser } from '@/features/staff/types';
 
 interface PayslipModalProps {
@@ -464,7 +465,9 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({ user, onClose }) => 
             </div>
             <div>
               <span className="text-slate-600 font-bold">Телефон:</span>{' '}
-              <span className="font-mono text-slate-950">{user.phone || '—'}</span>
+              <span className="font-mono text-slate-950">
+                {user.phone ? formatPhone(user.phone) : '—'}
+              </span>
             </div>
           </div>
 

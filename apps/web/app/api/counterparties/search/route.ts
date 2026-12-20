@@ -8,6 +8,7 @@ import {
   cleanCounterpartySearchName,
   buildIlikeOrFilter,
   escapePostgrestValue,
+  normalizePhoneOrNull,
 } from '@saldacargo/shared';
 
 /** GET /api/counterparties/search?q=&sto_only=1 — лёгкий поиск клиентов для форм привязки */
@@ -94,7 +95,7 @@ export async function POST(request: Request) {
     .insert({
       organization_id: organizationId,
       name: cleanName,
-      phone: phone?.trim() || null,
+      phone: normalizePhoneOrNull(phone),
       type: 'client',
       is_active: true,
       is_regular: true,

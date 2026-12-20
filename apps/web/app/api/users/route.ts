@@ -1,7 +1,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getVerifiedWebSession } from '@/lib/auth';
-import { DEFAULT_ORGANIZATION_ID, encryptPin, hashPin, isHashedPin } from '@saldacargo/shared';
+import {
+  DEFAULT_ORGANIZATION_ID,
+  encryptPin,
+  hashPin,
+  isHashedPin,
+  normalizePhoneOrNull,
+} from '@saldacargo/shared';
 import { NextResponse } from 'next/server';
 
 export async function GET(request: Request) {
@@ -96,7 +102,7 @@ export async function POST(request: Request) {
       .insert({
         organization_id: organizationId,
         name: name.trim(),
-        phone: phone || null,
+        phone: normalizePhoneOrNull(phone),
         max_user_id: max_user_id || null,
         pin_code: pin_code
           ? isHashedPin(String(pin_code).trim())

@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { cn } from '@saldacargo/ui';
+import { cn, PhoneInput } from '@saldacargo/ui';
+import { formatPhone } from '@saldacargo/shared';
 import type { StoClientDetail, VehicleDetail } from '../types';
 import { VehicleCard } from './VehicleCard';
 
@@ -75,7 +76,7 @@ export function StoClientDetailView({
                 <label className="text-xs text-slate-500 font-semibold uppercase mb-1 block">
                   Телефон
                 </label>
-                <input
+                <PhoneInput
                   value={editPhone}
                   onChange={(e) => setEditPhone(e.target.value)}
                   className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
@@ -113,7 +114,9 @@ export function StoClientDetailView({
           <div className="flex items-start justify-between gap-4">
             <div>
               <h2 className="text-xl font-black text-slate-900">{detail.name}</h2>
-              {detail.phone && <div className="text-sm text-slate-500 mt-0.5">{detail.phone}</div>}
+              {detail.phone && (
+                <div className="text-sm text-slate-500 mt-0.5">{formatPhone(detail.phone)}</div>
+              )}
               {detail.notes && (
                 <div className="text-sm text-slate-400 mt-1 italic">{detail.notes}</div>
               )}

@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef } from 'react';
+import { formatPhone } from '@saldacargo/shared';
 import { STAGE_CONFIG } from './constants';
 import { AtiOrderDetailDocsPanel, type UpdateDocFieldsPayload } from './AtiOrderDetailDocsPanel';
 import type { AtiOrder } from './types';
@@ -177,7 +178,7 @@ export function AtiOrderDetailModal({
                         title="Позвонить заказчику"
                       >
                         <span>📞</span>
-                        <span>{order.counterparty_phone}</span>
+                        <span>{formatPhone(order.counterparty_phone)}</span>
                       </a>
                     )}
                     {order.counterparty_email && (
@@ -339,7 +340,7 @@ export function AtiOrderDetailModal({
                         className="inline-flex items-center gap-1 font-mono font-bold text-xs text-blue-600 hover:underline pt-0.5"
                       >
                         <span>📞</span>
-                        <span>{order.driver_phone}</span>
+                        <span>{formatPhone(order.driver_phone)}</span>
                       </a>
                     )}
                   </div>

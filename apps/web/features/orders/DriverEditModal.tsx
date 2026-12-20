@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
+import { formatPhone } from '@saldacargo/shared';
+import { PhoneInput } from '@saldacargo/ui';
 import type { OrderDriverOption } from './types';
 
 function getFormDataForId(id: string, allDrivers: OrderDriverOption[]) {
@@ -149,7 +151,7 @@ export function DriverEditModal({
             <option value="new">➕ Добавить нового водителя</option>
             {drivers.map((d) => (
               <option key={d.id} value={d.id}>
-                {d.name} {d.phone ? `(${d.phone})` : ''}
+                {d.name} {d.phone ? `(${formatPhone(d.phone)})` : ''}
               </option>
             ))}
           </select>
@@ -170,9 +172,8 @@ export function DriverEditModal({
             </div>
             <div>
               <label className="font-bold text-slate-700 block mb-0.5">Телефон</label>
-              <input
-                type="text"
-                placeholder="+7 900 000-00-00"
+              <PhoneInput
+                placeholder="+7 (900) 000-00-00"
                 value={formData.phone}
                 onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                 className="w-full p-1.5 border border-slate-300 rounded bg-white"

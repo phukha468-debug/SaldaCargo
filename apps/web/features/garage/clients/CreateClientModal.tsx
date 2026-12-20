@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { PhoneInput } from '@saldacargo/ui';
 
 export function CreateClientModal({
   onClose,
@@ -80,10 +81,10 @@ export function CreateClientModal({
                 <label className="text-xs text-slate-500 font-semibold uppercase mb-1 block">
                   Телефон
                 </label>
-                <input
+                <PhoneInput
                   value={client.phone}
                   onChange={(e) => setClient({ ...client, phone: e.target.value })}
-                  placeholder="+7 900 000-00-00"
+                  placeholder="+7 (900) 000-00-00"
                   className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>

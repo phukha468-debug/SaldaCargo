@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { MODULE_META, SALDA_MODULES, type SaldaModule } from '@saldacargo/shared';
-import { cn } from '@saldacargo/ui';
+import { cn, PhoneInput } from '@saldacargo/ui';
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -203,12 +203,11 @@ export default function OnboardingPage() {
                   <label className="block text-[11px] font-bold uppercase text-slate-300 mb-1">
                     Телефон владельца *
                   </label>
-                  <input
-                    type="tel"
+                  <PhoneInput
                     required
                     value={ownerPhone}
                     onChange={(e) => setOwnerPhone(e.target.value)}
-                    placeholder="+7 922 000 0000"
+                    placeholder="+7 (922) 000-00-00"
                     className="w-full rounded-xl border border-slate-600 bg-slate-900 px-3.5 py-2.5 text-sm text-white"
                   />
                 </div>

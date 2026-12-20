@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createAdminClient } from '@/lib/supabase/admin';
 import { NextResponse } from 'next/server';
+import { normalizePhoneOrNull } from '@saldacargo/shared';
 
 /** GET /api/garage/sto-clients/[id] — карточка клиента СТО с машинами и историей нарядов */
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -81,7 +82,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 
   const supabase = createAdminClient();
   const { data, error } = await (supabase.from('counterparties') as any)
-    .update({ name, phone: phone || null, notes: notes || null })
+    .update({ name, phone: normalizePhoneOrNull(phone), notes: notes || null })
     .eq('id', id)
     .select('id, name, phone, notes')
     .single();

@@ -16,6 +16,7 @@ type TripCard = {
   status: string;
   lifecycle_status: string;
   started_at: string;
+  driver_note?: string | null;
   asset: { short_name: string } | null;
   trip_orders: Array<{ amount: string; driver_pay: string; lifecycle_status: string }>;
 };
@@ -30,6 +31,7 @@ interface DriverSummary {
     asset: { short_name: string; reg_number: string };
     loader: { name: string } | null;
   } | null;
+  returnedTrips?: TripCard[];
   reviewTrips: TripCard[];
   recentTrips: TripCard[];
   accountableBalance: string;
@@ -396,6 +398,36 @@ export default function RootPage() {
             )}
           </div>
         </div>
+      )}
+
+      {/* Рейсы, возвращённые на доработку — компактный приоритетный блок с прямым переходом */}
+      {(data?.returnedTrips ?? []).length > 0 && (
+        <section className="pt-1 space-y-1.5">
+          {data!.returnedTrips!.map((trip) => (
+            <Link key={trip.id} href={`/trip/${trip.id}`} className="block">
+              <div className="bg-red-50 border border-red-300 rounded-xl px-3 py-2 active:bg-red-100 transition-colors relative overflow-hidden flex items-center justify-between gap-2">
+                <div className="absolute left-0 top-0 bottom-0 w-1 bg-red-500" />
+                <div className="pl-1 min-w-0">
+                  <div className="flex items-center gap-1.5 truncate">
+                    <span className="text-[9px] font-bold text-red-700 uppercase bg-red-100 px-1.5 py-0.5 rounded shrink-0">
+                      ⚠️ Доработка
+                    </span>
+                    <span className="font-black text-zinc-900 text-xs shrink-0">
+                      Рейс №{trip.trip_number}
+                    </span>
+                    <span className="text-[11px] text-zinc-600 font-medium truncate">
+                      · {trip.asset?.short_name ?? 'Без авто'}
+                    </span>
+                  </div>
+                  {trip.driver_note && (
+                    <p className="text-[10px] text-red-700 truncate mt-0.5">{trip.driver_note}</p>
+                  )}
+                </div>
+                <span className="text-[11px] font-bold text-red-600 shrink-0">Исправить →</span>
+              </div>
+            </Link>
+          ))}
+        </section>
       )}
 
       {/* Активный рейс (компактный) */}

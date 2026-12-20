@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { cn } from '@saldacargo/ui';
+import { cn, PhoneInput } from '@saldacargo/ui';
+import { formatPhone } from '@saldacargo/shared';
 import type { CounterpartyOption } from '../types';
 
 export function CounterpartySubForm({
@@ -57,7 +58,7 @@ export function CounterpartySubForm({
       <div className="flex items-center justify-between bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
         <div>
           <p className="text-sm font-semibold text-slate-900">{value.name}</p>
-          {value.phone && <p className="text-xs text-slate-400">{value.phone}</p>}
+          {value.phone && <p className="text-xs text-slate-400">{formatPhone(value.phone)}</p>}
         </div>
         <button
           onClick={() => onChange(null)}
@@ -95,7 +96,9 @@ export function CounterpartySubForm({
                   )}
                 >
                   <span className="font-medium text-slate-900">{cp.name}</span>
-                  {cp.phone && <span className="text-slate-400 text-xs ml-2">{cp.phone}</span>}
+                  {cp.phone && (
+                    <span className="text-slate-400 text-xs ml-2">{formatPhone(cp.phone)}</span>
+                  )}
                 </button>
               ))}
             </div>
@@ -116,10 +119,10 @@ export function CounterpartySubForm({
             placeholder="Имя клиента *"
             className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white"
           />
-          <input
+          <PhoneInput
             value={newCpPhone}
             onChange={(e) => setNewCpPhone(e.target.value)}
-            placeholder="Телефон"
+            placeholder="+7 (999) 000-00-00"
             className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white"
           />
           {createCpMutation.isError && (

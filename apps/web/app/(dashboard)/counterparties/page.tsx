@@ -2,7 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, useMemo } from 'react';
-import { Money } from '@saldacargo/ui';
+import { Money, PhoneInput } from '@saldacargo/ui';
 import { formatPhone, isNoCashCounterparty } from '@saldacargo/shared';
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -1919,11 +1919,10 @@ export default function CounterpartiesPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-600 font-semibold mb-1">Телефон</label>
-                  <input
-                    type="tel"
+                  <PhoneInput
                     value={form.phone}
                     onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                    placeholder="+7 922 000-00-00"
+                    placeholder="+7 (922) 000-00-00"
                     className="w-full px-3 py-2 border border-slate-200 rounded-xl outline-none"
                   />
                 </div>

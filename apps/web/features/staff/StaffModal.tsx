@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { cn } from '@saldacargo/ui';
+import { cn, PhoneInput } from '@saldacargo/ui';
 import { DriverDocuments } from '@/components/DriverDocuments';
 import { ALL_ROLES, emptyForm, ROLE_COLOR, ROLE_LABEL } from './constants';
 import type { Asset, StaffUser, UserRole } from './types';
@@ -156,9 +156,9 @@ export function StaffModal({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs font-medium text-slate-500 block mb-1">Телефон</label>
-              <input
+              <PhoneInput
                 className={inputCls}
-                placeholder="+79001234567"
+                placeholder="+7 (900) 123-45-67"
                 value={form.phone}
                 onChange={f('phone')}
               />

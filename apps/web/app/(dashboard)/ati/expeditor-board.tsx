@@ -2,6 +2,8 @@
 
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { formatPhone } from '@saldacargo/shared';
+import { PhoneInput } from '@saldacargo/ui';
 import type { ExpeditorOrder, ExpeditorDocument } from '@/app/api/ati-expeditor/route';
 import { ExpeditorPrintDocs } from './expeditor-print-docs';
 
@@ -808,14 +810,13 @@ export const ExpeditorBoard: React.FC = () => {
                         <label className="font-bold text-slate-700">
                           Телефон (мессенджер MAX):
                         </label>
-                        <input
-                          type="text"
+                        <PhoneInput
                           value={editForm.client_phone || ''}
                           onChange={(e) =>
                             setEditForm({ ...editForm, client_phone: e.target.value })
                           }
                           className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono font-bold"
-                          placeholder="+7 961 226-94-95"
+                          placeholder="+7 (961) 226-94-95"
                         />
                       </div>
                     </div>
@@ -1191,7 +1192,9 @@ export const ExpeditorBoard: React.FC = () => {
                     <div>
                       <strong>Телефон (мессенджер MAX):</strong>{' '}
                       <span className="font-mono font-bold text-indigo-700">
-                        {selectedOrder.client_phone || 'Не указан'}
+                        {selectedOrder.client_phone
+                          ? formatPhone(selectedOrder.client_phone)
+                          : 'Не указан'}
                       </span>
                     </div>
                     {selectedOrder.client_passport_series &&
@@ -1242,7 +1245,7 @@ export const ExpeditorBoard: React.FC = () => {
                     </div>
                     <div>
                       <strong>Водитель:</strong> {selectedOrder.carrier_driver_name} (
-                      {selectedOrder.carrier_driver_phone})
+                      {formatPhone(selectedOrder.carrier_driver_phone)})
                     </div>
                     <div>
                       <strong>Автомобиль:</strong> {selectedOrder.carrier_vehicle} —{' '}
@@ -1781,8 +1784,7 @@ export const ExpeditorBoard: React.FC = () => {
                 </div>
                 <div>
                   <label className="font-bold text-slate-700">Телефон заказчика:</label>
-                  <input
-                    type="text"
+                  <PhoneInput
                     value={newClientPhone}
                     onChange={(e) => setNewClientPhone(e.target.value)}
                     placeholder="+7 (922) 000-00-00"
@@ -1932,8 +1934,7 @@ export const ExpeditorBoard: React.FC = () => {
                   <label className="font-bold text-slate-700">
                     Телефон перевозчика / водителя:
                   </label>
-                  <input
-                    type="text"
+                  <PhoneInput
                     value={newCarrierPhone}
                     onChange={(e) => setNewCarrierPhone(e.target.value)}
                     placeholder="+7 (982) 360-02-56"

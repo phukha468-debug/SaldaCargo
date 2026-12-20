@@ -10,7 +10,11 @@ import {
   auditTripFuel,
   isStrictDocCounterparty,
 } from '@saldacargo/shared';
-import { invalidateWalletsCache, syncStrictOrdersForTrip } from '@saldacargo/domain-service';
+import {
+  invalidateWalletsCache,
+  returnTripToRevision,
+  syncStrictOrdersForTrip,
+} from '@saldacargo/domain-service';
 
 async function updateAssetFuelAfterApproval(supabase: any, tripId: string) {
   try {
@@ -304,49 +308,21 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   }
 
   if (body.action === 'return') {
-    // Удаляем транзакции рейса, чтобы избежать дублей при повторном апруве
     const { data: tripForReturn } = await (supabase.from('trips') as any)
-      .select('trip_number')
+      .select('organization_id')
       .eq('id', id)
-      .single();
+      .maybeSingle();
 
-    await Promise.all([
-      // Новые транзакции (с trip_id)
-      (supabase.from('transactions') as any).delete().eq('trip_id', id),
-      // Легаси: транзакции ЗП без trip_id (созданные до добавления FK)
-      ...(tripForReturn?.trip_number
-        ? [
-            (supabase.from('transactions') as any)
-              .delete()
-              .ilike('description', `%рейс №${tripForReturn.trip_number}%`)
-              .in('category_id', [PAYROLL_DRIVER_CAT, PAYROLL_LOADER_CAT])
-              .is('trip_id', null),
-          ]
-        : []),
-    ]);
+    const tripOrgId = tripForReturn?.organization_id || DEFAULT_ORGANIZATION_ID;
+    const result = await returnTripToRevision(supabase, {
+      tripId: id,
+      organizationId: tripOrgId,
+      note: typeof body.note === 'string' ? body.note.trim() || null : null,
+    });
 
-    const { error } = await (supabase.from('trips') as any)
-      .update({
-        status: 'in_progress',
-        lifecycle_status: 'returned',
-        odometer_end: null,
-        ended_at: null,
-        driver_note: body.note ?? null,
-      })
-      .eq('id', id);
-
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-    // Откатываем заказы в draft — не должны учитываться в P&L до повторного апрува
-    await (supabase.from('trip_orders') as any)
-      .update({ lifecycle_status: 'draft' })
-      .eq('trip_id', id)
-      .neq('lifecycle_status', 'cancelled');
-
-    // Синхронизируем связанную заявку в orders обратно на ревью
-    await (supabase.from('orders') as any)
-      .update({ status: 'pending_review', updated_at: new Date().toISOString() })
-      .eq('active_trip_id', id);
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error }, { status: result.status });
+    }
 
     return NextResponse.json({ ok: true, action: 'returned' });
   }

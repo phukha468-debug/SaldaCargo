@@ -128,10 +128,7 @@ export async function GET(req: Request) {
               .eq('id', o.id)
               .then();
           }
-        } else if (
-          o.trip.status === 'completed' &&
-          ['draft', 'returned'].includes(o.trip.lifecycle_status)
-        ) {
+        } else if (o.trip.status === 'completed' && o.trip.lifecycle_status === 'draft') {
           if (currentStatus !== 'pending_review') {
             currentStatus = 'pending_review';
             (supabase.from('orders') as any)
@@ -139,7 +136,10 @@ export async function GET(req: Request) {
               .eq('id', o.id)
               .then();
           }
-        } else if (o.trip.status === 'in_progress' && o.trip.lifecycle_status !== 'cancelled') {
+        } else if (
+          (o.trip.status === 'in_progress' || o.trip.lifecycle_status === 'returned') &&
+          o.trip.lifecycle_status !== 'cancelled'
+        ) {
           // Если рейс физически ещё выполняется, заказ обязан быть «В пути»
           if (currentStatus !== 'in_progress') {
             currentStatus = 'in_progress';
@@ -190,7 +190,7 @@ export async function GET(req: Request) {
         `,
         )
         .eq('status', 'completed')
-        .in('lifecycle_status', ['draft', 'returned'])
+        .eq('lifecycle_status', 'draft')
         .gte('created_at', sixtyDaysAgo)
         .order('created_at', { ascending: false });
 

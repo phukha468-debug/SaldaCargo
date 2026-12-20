@@ -1,4 +1,4 @@
-import { cleanOrderNotes } from '@saldacargo/shared';
+import { cleanOrderNotes, formatPhone } from '@saldacargo/shared';
 
 export type CombinedGarageOrderDocType = 'works' | 'agreement' | 'parts';
 
@@ -294,7 +294,7 @@ export function renderCombinedGarageOrderHtml(input: CombinedGaragePrintInput): 
 <div class="header">
   <div>
     <div class="company-name">${escapeHtml(settings.companyName)}</div>
-    <div class="company-sub">${escapeHtml(settings.companyAddress)}${settings.companyPhone ? ' · ' + escapeHtml(settings.companyPhone) : ''}</div>
+    <div class="company-sub">${escapeHtml(settings.companyAddress)}${settings.companyPhone ? ' · ' + escapeHtml(formatPhone(settings.companyPhone)) : ''}</div>
   </div>
   <div class="doc-title">
     <h1>${escapeHtml(title)}</h1>
@@ -305,7 +305,7 @@ export function renderCombinedGarageOrderHtml(input: CombinedGaragePrintInput): 
   <div class="info-row"><span class="info-label">Транспортное средство:</span><span class="info-value">${escapeHtml(vehicle)}</span></div>
   <div class="info-row"><span class="info-label">Заказчик:</span><span class="info-value">${escapeHtml(clientName)}</span></div>
   <div class="info-row"><span class="info-label">Пробег (вход / выход):</span><span class="info-value">${escapeHtml(odometerLabel)}</span></div>
-  <div class="info-row"><span class="info-label">Телефон:</span><span class="info-value">${escapeHtml(clientPhone)}</span></div>
+  <div class="info-row"><span class="info-label">Телефон:</span><span class="info-value">${escapeHtml(clientPhone ? formatPhone(clientPhone) : '—')}</span></div>
   <div class="info-row"><span class="info-label">Исполнитель(и):</span><span class="info-value">${escapeHtml(mechanicsLabel)}</span></div>
   <div class="info-row"><span class="info-label">Ставка нормачаса:</span><span class="info-value">${hourlyRate.toLocaleString('ru-RU')} ₽/н·ч</span></div>
 </div>`;
