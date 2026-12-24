@@ -164,55 +164,68 @@ function formatTimeOnly(dtStr?: string, fallback = '08:00'): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-function getSurname(fio?: string, fallback = 'Никифоров'): string {
-  if (!fio) return fallback;
-  return fio.trim().split(/\s+/)[0] || fallback;
+export interface Waybill4cRequiredField {
+  field: string;
+  label: string;
+}
+
+export const WAYBILL_4C_REQUIRED_FIELDS: readonly Waybill4cRequiredField[] = [
+  { field: 'docSeries', label: 'Серия путевого листа' },
+  { field: 'docNumber', label: 'Номер путевого листа' },
+  { field: 'docDay', label: 'Дата: число' },
+  { field: 'docMonth', label: 'Дата: месяц' },
+  { field: 'docYear', label: 'Дата: год' },
+  { field: 'orgAddressPhone', label: 'Организация (наименование, адрес, тел.)' },
+  { field: 'vehBrand', label: 'Марка автомобиля' },
+  { field: 'vehReg', label: 'Государственный номерной знак' },
+  { field: 'driverFio', label: 'Водитель (ФИО)' },
+  { field: 'driverLic', label: 'Удостоверение №' },
+  { field: 't1_dep_day', label: 'Выезд из гаража: число' },
+  { field: 't1_dep_month', label: 'Выезд из гаража: месяц' },
+  { field: 't1_dep_h', label: 'Выезд из гаража: ч.' },
+  { field: 't1_dep_m', label: 'Выезд из гаража: мин.' },
+  { field: 't2_fuelBrand', label: 'Горючее: марка' },
+  { field: 't2_fuelGiven', label: 'Горючее: выдано, л' },
+  { field: 't2_fuelStart', label: 'Горючее: остаток при выезде, л' },
+  { field: 't3_client_1', label: 'Задание (стр. 1): заказчик' },
+  { field: 't3_arr_time_1', label: 'Задание (стр. 1): время прибытия' },
+  { field: 't3_load_addr_1', label: 'Задание (стр. 1): погрузка' },
+  { field: 't3_unload_addr_1', label: 'Задание (стр. 1): разгрузка' },
+  { field: 'fuelGivenDisp', label: 'Выдать горючего (литров)' },
+];
+
+export function isWaybill4cFieldFilled(value?: string | null): boolean {
+  if (!value) return false;
+  return (
+    value
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/[\u00A0\u200B\s]+/g, ' ')
+      .trim().length > 0
+  );
+}
+
+export function getMissingRequiredWaybill4cFields(
+  fields: Record<string, string | undefined | null>,
+): Waybill4cRequiredField[] {
+  return WAYBILL_4C_REQUIRED_FIELDS.filter((item) => !isWaybill4cFieldFilled(fields[item.field]));
 }
 
 export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: boolean }): string {
   const isInitiallyEmpty = options?.isEmpty ?? false;
-  const isCompleted = data.execution.phase === 'completed';
-  const isDeparted = data.execution.phase === 'departed' || isCompleted;
 
   const dateParts = parseDateParts(data.date);
   const series = data.series || '26';
   const number = data.number || '10676';
 
   const plannedDepTime = formatTimeOnly(data.execution.plannedDeparture, '08:00');
-  const plannedArrTime = formatTimeOnly(data.execution.plannedArrival, '18:00');
   const depParts = plannedDepTime.split(':');
-  const arrParts = plannedArrTime.split(':');
-
-  const actualDepTime = isDeparted ? formatTimeOnly(data.execution.actualDeparture, '08:00') : '';
-  const actualArrTime = isCompleted ? formatTimeOnly(data.execution.actualArrival, '17:35') : '';
-
-  const odoStart =
-    data.execution.odometerStart !== undefined ? String(data.execution.odometerStart) : '120 500';
-  const odoEnd =
-    isCompleted && data.execution.odometerEnd !== undefined
-      ? String(data.execution.odometerEnd)
-      : isCompleted
-        ? '120 850'
-        : '';
-
-  const distance =
-    data.assignment.distanceKm ||
-    (isCompleted && data.execution.odometerStart && data.execution.odometerEnd
-      ? data.execution.odometerEnd - data.execution.odometerStart
-      : 350);
 
   const fuelGiven = data.execution.fuelGivenLiters ?? 150;
   const fuelStart = data.execution.fuelStartLiters ?? 45;
-  const fuelEnd = isCompleted ? (data.execution.fuelEndLiters ?? 65) : '';
 
   const licenseFull =
     [data.driver.licenseSeries, data.driver.licenseNumber].filter(Boolean).join(' ') ||
     '99 45 273350';
-
-  const driverSurname = getSurname(data.driver.fio, 'Никифоров');
-  const dispSurname = getSurname(data.dispatchAndControl.dispatcherFio, 'Шахмаев');
-  const mechSurname = getSurname(data.dispatchAndControl.mechanicFio, 'Нигомедьянов');
-  const medSurname = getSurname(data.dispatchAndControl.medicName, 'Шахмаева');
 
   const orgAddressPhone = [
     data.organization.name || 'ИП Нигамедьянов Александр Сергеевич',
@@ -223,35 +236,15 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
     .filter(Boolean)
     .join(', ');
 
-  // Маршруты (до 3 строк задания водителю)
+  // Маршрут 1: предзаполняются только поля со скриншота (заказчик, время, погрузка, разгрузка)
   const route1: WaybillRouteItem = data.routes?.[0] || {
     clientName: data.assignment.clientName || 'ПАО «Корпорация ВСМПО-АВИСМА»',
     arrivalTime: data.assignment.arrivalPlanned || '09:30',
     loadingAddress: data.assignment.loadingAddress || 'г. Заречный, промзона БЗСК, д 2',
     unloadingAddress: data.assignment.unloadingAddress || 'г. Верхняя Салда, ул. Парковая, д 1',
-    cargoName: data.assignment.cargoName || 'Металлопрокат',
-    tripsCount: data.assignment.tripsCount || 1,
-    distanceKm: distance,
-    weightTons: data.assignment.weightTons || 3.1,
   };
 
-  const route2: WaybillRouteItem = data.routes?.[1] || {};
-  const route3: WaybillRouteItem = data.routes?.[2] || {};
-  const route4: WaybillRouteItem = data.routes?.[3] || {};
-  const route5: WaybillRouteItem = data.routes?.[4] || {};
-  const route6: WaybillRouteItem = data.routes?.[5] || {};
-
-  const totalTons =
-    (route1.weightTons || 0) +
-      (route2.weightTons || 0) +
-      (route3.weightTons || 0) +
-      (route4.weightTons || 0) +
-      (route5.weightTons || 0) +
-      (route6.weightTons || 0) ||
-    data.assignment.weightTons ||
-    3.1;
-  const totalTonsFormatted = totalTons ? totalTons.toFixed(2) : '';
-
+  // Предзаполняются с рейса СТРОГО 22 обязательных поля; остальные остаются пустыми для ручного ввода или шаблона
   const defaultFields: Record<string, string> = {
     docSeries: series,
     docNumber: number,
@@ -260,160 +253,160 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
     docYear: dateParts.year,
 
     orgAddressPhone,
-    okpo: data.organization.okpo || '32166580',
+    okpo: '',
 
-    // Колонки таблицы Код
-    code_workMode: '1',
-    code_col: '1',
-    code_brig: '1',
-    vehGarage: data.vehicle.garageNumber || '096',
-    driverTab: data.driver.tabNumber || '096',
+    // Колонки таблицы Код (необязательные)
+    code_workMode: '',
+    code_col: '',
+    code_brig: '',
+    vehGarage: '',
+    driverTab: '',
 
     vehBrand: data.vehicle.brand || 'ГАЗ 2834-LM (Валдай)',
     vehReg: data.vehicle.regNumber || 'О 188 ТА 196',
 
     driverFio: data.driver.fio || 'Никифоров Д.В.',
     driverLic: licenseFull,
-    driverClass: data.driver.licenseClass || 'B, C, CE',
+    driverClass: '',
 
-    licRegNum: 'СТ-66/096',
-    licSeries: 'АА',
-    licNumber: '014829',
+    licRegNum: '',
+    licSeries: '',
+    licNumber: '',
 
-    pr1_brand: data.vehicle.trailerBrand || '—',
-    pr1_reg: data.vehicle.trailerRegNumber || '—',
-    code_pr1: data.vehicle.trailerGarageNumber || '—',
+    pr1_brand: '',
+    pr1_reg: '',
+    code_pr1: '',
 
-    pr2_brand: '—',
-    pr2_reg: '—',
-    code_pr2: '—',
+    pr2_brand: '',
+    pr2_reg: '',
+    code_pr2: '',
 
-    pr3_brand: '—',
-    pr3_reg: '—',
-    code_pr3: '—',
+    pr3_brand: '',
+    pr3_reg: '',
+    code_pr3: '',
 
-    pr4_brand: '—',
-    pr4_reg: '—',
-    code_pr4: '—',
+    pr4_brand: '',
+    pr4_reg: '',
+    code_pr4: '',
 
-    escortPersons: '—',
+    escortPersons: '',
 
-    // Таблица 1: Работа водителя и автомобиля
+    // Таблица 1: Работа водителя и автомобиля (обязательна только строка выезда по графику)
     t1_dep_day: dateParts.day,
     t1_dep_month: dateParts.monthNum,
     t1_dep_h: depParts[0] || '08',
     t1_dep_m: depParts[1] || '00',
-    t1_dep_zero: '0',
-    t1_odo_start: odoStart,
-    t1_act_dep: actualDepTime ? `${dateParts.dayMonth} ${actualDepTime}` : '',
+    t1_dep_zero: '',
+    t1_odo_start: '',
+    t1_act_dep: '',
 
-    t1_arr_day: dateParts.day,
-    t1_arr_month: dateParts.monthNum,
-    t1_arr_h: arrParts[0] || '18',
-    t1_arr_m: arrParts[1] || '00',
-    t1_arr_zero: '0',
-    t1_odo_end: odoEnd,
-    t1_act_arr: actualArrTime ? `${dateParts.dayMonth} ${actualArrTime}` : '',
+    t1_arr_day: '',
+    t1_arr_month: '',
+    t1_arr_h: '',
+    t1_arr_m: '',
+    t1_arr_zero: '',
+    t1_odo_end: '',
+    t1_act_arr: '',
 
-    // Таблица 2: Движение горючего
+    // Таблица 2: Движение горючего (обязательны марка, выдано, остаток при выезде)
     t2_fuelBrand: data.vehicle.fuelType || 'ДТ',
-    t2_fuelCode: data.vehicle.fuelCode || '03',
+    t2_fuelCode: '',
     t2_fuelGiven: String(fuelGiven),
     t2_fuelStart: String(fuelStart),
-    t2_fuelEnd: isCompleted ? String(fuelEnd) : '',
-    t2_fuelReturn: '0',
-    t2_fuelCoeff: '—',
-    t2_specTime: '—',
-    t2_engTime: isCompleted ? '08:30' : '—',
+    t2_fuelEnd: '',
+    t2_fuelReturn: '',
+    t2_fuelCoeff: '',
+    t2_specTime: '',
+    t2_engTime: '',
 
-    t2_sig_refueler: dispSurname,
-    t2_sig_mech_out: mechSurname,
-    t2_sig_mech_in: isCompleted ? mechSurname : '',
-    t2_sig_refueler_ret: isCompleted ? dispSurname : '',
-    t2_sig_disp: dispSurname,
+    t2_sig_refueler: '',
+    t2_sig_mech_out: '',
+    t2_sig_mech_in: '',
+    t2_sig_refueler_ret: '',
+    t2_sig_disp: '',
 
-    // Таблица 3: Задание водителю (3 строки)
+    // Таблица 3: Задание водителю (обязательны только 4 поля в строке 1)
     t3_client_1: route1.clientName || '',
     t3_arr_time_1: route1.arrivalTime || '',
     t3_load_addr_1: route1.loadingAddress || '',
     t3_unload_addr_1: route1.unloadingAddress || '',
-    t3_cargo_1: route1.cargoName || '',
-    t3_trips_1: route1.tripsCount ? String(route1.tripsCount) : '',
-    t3_dist_1: route1.distanceKm ? String(route1.distanceKm) : '',
-    t3_tons_1: route1.weightTons ? route1.weightTons.toFixed(2) : '',
+    t3_cargo_1: '',
+    t3_trips_1: '',
+    t3_dist_1: '',
+    t3_tons_1: '',
 
-    t3_client_2: route2.clientName || '',
-    t3_arr_time_2: route2.arrivalTime || '',
-    t3_load_addr_2: route2.loadingAddress || '',
-    t3_unload_addr_2: route2.unloadingAddress || '',
-    t3_cargo_2: route2.cargoName || '',
-    t3_trips_2: route2.tripsCount ? String(route2.tripsCount) : '',
-    t3_dist_2: route2.distanceKm ? String(route2.distanceKm) : '',
-    t3_tons_2: route2.weightTons ? route2.weightTons.toFixed(2) : '',
+    t3_client_2: '',
+    t3_arr_time_2: '',
+    t3_load_addr_2: '',
+    t3_unload_addr_2: '',
+    t3_cargo_2: '',
+    t3_trips_2: '',
+    t3_dist_2: '',
+    t3_tons_2: '',
 
-    t3_client_3: route3.clientName || '',
-    t3_arr_time_3: route3.arrivalTime || '',
-    t3_load_addr_3: route3.loadingAddress || '',
-    t3_unload_addr_3: route3.unloadingAddress || '',
-    t3_cargo_3: route3.cargoName || '',
-    t3_trips_3: route3.tripsCount ? String(route3.tripsCount) : '',
-    t3_dist_3: route3.distanceKm ? String(route3.distanceKm) : '',
-    t3_tons_3: route3.weightTons ? route3.weightTons.toFixed(2) : '',
+    t3_client_3: '',
+    t3_arr_time_3: '',
+    t3_load_addr_3: '',
+    t3_unload_addr_3: '',
+    t3_cargo_3: '',
+    t3_trips_3: '',
+    t3_dist_3: '',
+    t3_tons_3: '',
 
-    t3_client_4: route4.clientName || '',
-    t3_arr_time_4: route4.arrivalTime || '',
-    t3_load_addr_4: route4.loadingAddress || '',
-    t3_unload_addr_4: route4.unloadingAddress || '',
-    t3_cargo_4: route4.cargoName || '',
-    t3_trips_4: route4.tripsCount ? String(route4.tripsCount) : '',
-    t3_dist_4: route4.distanceKm ? String(route4.distanceKm) : '',
-    t3_tons_4: route4.weightTons ? route4.weightTons.toFixed(2) : '',
+    t3_client_4: '',
+    t3_arr_time_4: '',
+    t3_load_addr_4: '',
+    t3_unload_addr_4: '',
+    t3_cargo_4: '',
+    t3_trips_4: '',
+    t3_dist_4: '',
+    t3_tons_4: '',
 
-    t3_client_5: route5.clientName || '',
-    t3_arr_time_5: route5.arrivalTime || '',
-    t3_load_addr_5: route5.loadingAddress || '',
-    t3_unload_addr_5: route5.unloadingAddress || '',
-    t3_cargo_5: route5.cargoName || '',
-    t3_trips_5: route5.tripsCount ? String(route5.tripsCount) : '',
-    t3_dist_5: route5.distanceKm ? String(route5.distanceKm) : '',
-    t3_tons_5: route5.weightTons ? route5.weightTons.toFixed(2) : '',
+    t3_client_5: '',
+    t3_arr_time_5: '',
+    t3_load_addr_5: '',
+    t3_unload_addr_5: '',
+    t3_cargo_5: '',
+    t3_trips_5: '',
+    t3_dist_5: '',
+    t3_tons_5: '',
 
-    t3_client_6: route6.clientName || '',
-    t3_arr_time_6: route6.arrivalTime || '',
-    t3_load_addr_6: route6.loadingAddress || '',
-    t3_unload_addr_6: route6.unloadingAddress || '',
-    t3_cargo_6: route6.cargoName || '',
-    t3_trips_6: route6.tripsCount ? String(route6.tripsCount) : '',
-    t3_dist_6: route6.distanceKm ? String(route6.distanceKm) : '',
-    t3_tons_6: route6.weightTons ? route6.weightTons.toFixed(2) : '',
+    t3_client_6: '',
+    t3_arr_time_6: '',
+    t3_load_addr_6: '',
+    t3_unload_addr_6: '',
+    t3_cargo_6: '',
+    t3_trips_6: '',
+    t3_dist_6: '',
+    t3_tons_6: '',
 
-    t3_total_tons: totalTonsFormatted,
+    t3_total_tons: '',
 
-    // Нижний блок: подписи, медосмотр, допуск
+    // Нижний блок: обязательно только "выдать горючего ___ литров"
     fuelGivenDisp: String(fuelGiven),
-    dispSig: dispSurname,
-    dispFio: data.dispatchAndControl.dispatcherFio || 'Шахмаев А.О.',
+    dispSig: '',
+    dispFio: '',
 
-    mechOutSig: mechSurname,
-    mechOutFio: data.dispatchAndControl.mechanicFio || 'Нигомедьянов Р.Р.',
+    mechOutSig: '',
+    mechOutFio: '',
 
-    driverAcceptSig: driverSurname,
-    driverAcceptFio: data.driver.fio || 'Никифоров Д.В.',
+    driverAcceptSig: '',
+    driverAcceptFio: '',
 
-    medRole: 'Медсестра',
-    medSig: medSurname,
-    medFio: data.dispatchAndControl.medicName || 'Шахмаева О.В.',
+    medRole: '',
+    medSig: '',
+    medFio: '',
 
-    retDriverSig: isCompleted ? driverSurname : '',
-    retDriverFio: isCompleted ? data.driver.fio || 'Никифоров Д.В.' : '',
-    retMechSig: isCompleted ? mechSurname : '',
-    retMechFio: isCompleted ? data.dispatchAndControl.mechanicFio || 'Нигомедьянов Р.Р.' : '',
+    retDriverSig: '',
+    retDriverFio: '',
+    retMechSig: '',
+    retMechFio: '',
 
     techNote: '',
 
     // Отметки организации
-    note1: data.specialNotes || 'Замечаний к ТС и водителю нет.',
-    note2: `Груз сдан полностью по ТН № ${number}.`,
+    note1: '',
+    note2: '',
     note3: '',
     note4: '',
     note5: '',
@@ -532,12 +525,31 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
         width: 297mm !important;
         height: auto !important;
       }
-      .print-hide, .modal-backdrop-wrap {
+      .print-hide, .modal-backdrop-wrap, #toastBox {
         display: none !important;
       }
-      .editable-field:hover, .editable-field:focus {
+      .print-block-notice {
+        display: none !important;
+      }
+      body.pl-print-blocked .pl-page {
+        display: none !important;
+      }
+      body.pl-print-blocked .print-block-notice {
+        display: block !important;
+      }
+      .editable-field,
+      .editable-field:hover,
+      .editable-field:focus,
+      .editable-field[data-required="true"],
+      .editable-field.pl-required-empty,
+      .editable-field.pl-required-filled,
+      .editable-field.pl-required-pulse,
+      td.pl-required-cell-empty,
+      td.pl-required-cell-filled {
         background: transparent !important;
+        box-shadow: none !important;
         outline: none !important;
+        animation: none !important;
       }
       .pl-page {
         width: 100% !important;
@@ -554,16 +566,85 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
 
     .editable-field {
       outline: none;
-      min-height: 10px;
+      min-height: 12px;
       cursor: text;
-      transition: background-color 0.15s ease;
+      border-radius: 2px;
+      transition: background-color 0.12s ease, box-shadow 0.12s ease;
     }
-    .editable-field:hover {
-      background-color: #fef08a;
+    td:has(> .editable-field) {
+      cursor: text;
     }
-    .editable-field:focus {
+    table.pl-table td > .editable-field,
+    table.v-code-table td > .editable-field,
+    td > .editable-field[data-field="okpo"] {
+      display: block;
+      width: 100%;
+      height: 100%;
+      min-height: 13px;
+      padding: 1px 2px;
+      line-height: 1.15;
+    }
+    .editable-field:not([data-required="true"]):hover {
+      background-color: #f1f5f9;
+      box-shadow: inset 0 0 0 1px #cbd5e1;
+    }
+    .editable-field:not([data-required="true"]):focus {
       background-color: #fef9c3;
       box-shadow: inset 0 0 0 1px #ca8a04;
+    }
+    .editable-field[data-required="true"].pl-required-empty {
+      background-color: #fee2e2;
+      box-shadow: inset 0 0 0 1.5px #dc2626;
+    }
+    .editable-field[data-required="true"].pl-required-empty:hover {
+      background-color: #fecaca;
+    }
+    .editable-field[data-required="true"].pl-required-empty:focus {
+      background-color: #fef3c7;
+      box-shadow: inset 0 0 0 2px #d97706;
+    }
+    .editable-field[data-required="true"].pl-required-filled {
+      background-color: #ecfdf5;
+      box-shadow: inset 0 0 0 1px #16a34a;
+    }
+    .editable-field[data-required="true"].pl-required-filled:hover {
+      background-color: #d1fae5;
+    }
+    .editable-field[data-required="true"].pl-required-filled:focus {
+      background-color: #fef9c3;
+      box-shadow: inset 0 0 0 1.5px #ca8a04;
+    }
+    td.pl-required-cell-empty {
+      background-color: #fff1f2 !important;
+    }
+    td.pl-required-cell-filled {
+      background-color: #f0fdf4 !important;
+    }
+    @keyframes plPulse {
+      0%, 100% { box-shadow: inset 0 0 0 1.5px #dc2626; }
+      50% { box-shadow: inset 0 0 0 3px #b91c1c, 0 0 0 2px rgba(220, 38, 38, 0.35); }
+    }
+    .pl-required-pulse {
+      animation: plPulse 0.45s ease 3;
+    }
+    .btn-print-locked {
+      background: #64748b !important;
+    }
+    .btn-print-locked:hover {
+      background: #475569 !important;
+    }
+    .print-block-notice {
+      display: none;
+      max-width: 250mm;
+      margin: 20mm auto;
+      padding: 16px 20px;
+      border: 2px solid #dc2626;
+      border-radius: 8px;
+      font-family: Arial, sans-serif;
+      font-size: 12pt;
+      line-height: 1.4;
+      color: #7f1d1d;
+      background: #fef2f2;
     }
 
     /* Таблицы путевого листа 4-С */
@@ -607,6 +688,8 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
       display: inline-block;
       vertical-align: bottom;
       padding: 0 2px;
+      min-width: 24px;
+      min-height: 13px;
     }
     .stamp-box {
       border: 1px solid #000;
@@ -696,12 +779,17 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
       <button class="btn btn-danger" onclick="clearAllFields()" title="Очистить все поля бланка">
         🧹 Очистить
       </button>
-      <button class="btn btn-primary" onclick="window.print()" title="Распечатать или сохранить в PDF">
+      <button type="button" id="requiredStatusBtn" class="btn btn-danger" style="padding: 5px 10px; font-size: 11px; white-space: nowrap;" onclick="focusFirstMissingRequired()" title="Перейти к первому незаполненному обязательному полю">
+        ⚠️ 0/${WAYBILL_4C_REQUIRED_FIELDS.length}
+      </button>
+
+      <button id="printPlBtn" class="btn btn-primary" onclick="handlePrintClick()" title="Распечатать или сохранить в PDF">
         🖨️ Печать PDF
       </button>
     </div>
   </div>
-  <div id="toastBox" style="position: fixed; top: 12px; right: 16px; z-index: 99999; display: none;"></div>
+  <div id="printBlockNotice" class="print-block-notice"></div>
+  <div id="toastBox" style="position: fixed; top: 12px; right: 16px; z-index: 99999; display: none; max-width: 440px;"></div>
 
   <!-- Модальное окно управления шаблонами (скрыто при печати) -->
   <div id="templateModalBackdrop" class="modal-backdrop-wrap" style="display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.75); backdrop-filter: blur(3px); z-index: 10000; align-items: center; justify-content: center; padding: 16px;">
@@ -783,20 +871,20 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
           <div style="display: flex; justify-content: center; align-items: flex-end; margin-top: 2px; font-size: 9.8pt; font-weight: bold;">
             <span style="white-space: nowrap; margin-right: 6px; padding-bottom: 3.5px;">грузового автомобиля</span>
             <div style="width: 26mm; margin-right: 6px;">
-              <span class="editable-field line-field" contenteditable="true" data-field="docSeries" style="width: 100%; text-align: center; font-size: 9.5pt;">${v('docSeries')}</span>
+              <span class="editable-field line-field" contenteditable="true" data-field="docSeries" data-required="true" style="width: 100%; text-align: center; font-size: 9.5pt;">${v('docSeries')}</span>
               <span class="sub-prompt" style="font-size: 6.2pt; margin-top: 0.5px;">(серия)</span>
             </div>
             <span style="white-space: nowrap; margin-right: 4px; padding-bottom: 3.5px;">№</span>
             <div style="width: 40mm;">
-              <span class="editable-field line-field" contenteditable="true" data-field="docNumber" style="width: 100%; text-align: center; font-size: 11pt; font-weight: bold;">${v('docNumber')}</span>
+              <span class="editable-field line-field" contenteditable="true" data-field="docNumber" data-required="true" style="width: 100%; text-align: center; font-size: 11pt; font-weight: bold;">${v('docNumber')}</span>
               <span style="display: block; height: 7px;"></span>
             </div>
           </div>
           <!-- Строка даты -->
           <div style="display: flex; justify-content: center; align-items: baseline; font-size: 8.8pt; font-weight: bold; margin-top: 0.5px;">
-            «&nbsp;<span class="editable-field line-field" contenteditable="true" data-field="docDay" style="width: 12mm; text-align: center;">${v('docDay')}</span>&nbsp;»
-            &nbsp; &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="docMonth" style="width: 32mm; text-align: center;">${v('docMonth')}</span>&nbsp; &nbsp;
-            20&nbsp;<span class="editable-field line-field" contenteditable="true" data-field="docYear" style="width: 12mm; text-align: center;">${v('docYear')}</span>&nbsp; г.
+            «&nbsp;<span class="editable-field line-field" contenteditable="true" data-field="docDay" data-required="true" style="width: 12mm; text-align: center;">${v('docDay')}</span>&nbsp;»
+            &nbsp; &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="docMonth" data-required="true" style="width: 32mm; text-align: center;">${v('docMonth')}</span>&nbsp; &nbsp;
+            20&nbsp;<span class="editable-field line-field" contenteditable="true" data-field="docYear" data-required="true" style="width: 12mm; text-align: center;">${v('docYear')}</span>&nbsp; г.
           </div>
         </div>
 
@@ -831,7 +919,7 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
       <div style="margin-top: 1.5mm; display: flex; align-items: flex-end;">
         <div style="font-size: 9.2pt; font-weight: bold; white-space: nowrap; margin-right: 6px; padding-bottom: 3.5px;">Организация</div>
         <div style="flex: 1; margin-right: 6px;">
-          <span class="editable-field line-field" contenteditable="true" data-field="orgAddressPhone" style="width: 100%; font-weight: bold; font-size: 8.0pt;">${v('orgAddressPhone')}</span>
+          <span class="editable-field line-field" contenteditable="true" data-field="orgAddressPhone" data-required="true" style="width: 100%; font-weight: bold; font-size: 8.0pt;">${v('orgAddressPhone')}</span>
           <span class="sub-prompt" style="text-align: center; font-size: 6.2pt; margin-top: 0.5px;">(наименование, адрес и номер телефона)</span>
         </div>
         <!-- Распорка по ширине правого блока кодов (Форма по ОКУД / по ОКПО), чтобы подчеркивание Организации заканчивалось строго перед по ОКПО -->
@@ -870,13 +958,13 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
             <!-- Марка автомобиля (пустая ячейка в Код напротив нее) -->
             <div style="display: flex; align-items: baseline; height: 3.9mm; line-height: 3.9mm;">
               <span style="white-space: nowrap; margin-right: 5px;">Марка автомобиля</span>
-              <span class="editable-field line-field" contenteditable="true" data-field="vehBrand" style="flex: 1; font-size: 7.8pt; font-weight: bold;">${v('vehBrand')}</span>
+              <span class="editable-field line-field" contenteditable="true" data-field="vehBrand" data-required="true" style="flex: 1; font-size: 7.8pt; font-weight: bold;">${v('vehBrand')}</span>
             </div>
             
             <!-- Государственный номерной знак -->
             <div style="display: flex; align-items: baseline; height: 3.9mm; line-height: 3.9mm;">
               <span style="white-space: nowrap; margin-right: 5px;">Государственный номерной знак</span>
-              <span class="editable-field line-field" contenteditable="true" data-field="vehReg" style="flex: 1; font-size: 8.0pt; font-weight: bold; letter-spacing: 0.5px; text-align: center; margin-right: 6px;">${v('vehReg')}</span>
+              <span class="editable-field line-field" contenteditable="true" data-field="vehReg" data-required="true" style="flex: 1; font-size: 8.0pt; font-weight: bold; letter-spacing: 0.5px; text-align: center; margin-right: 6px;">${v('vehReg')}</span>
               <span style="white-space: nowrap; padding-right: 3px;">Гаражный номер</span>
             </div>
             
@@ -884,7 +972,7 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
             <div style="height: 4.8mm;">
               <div style="display: flex; align-items: baseline; height: 3.6mm;">
                 <span style="white-space: nowrap; margin-right: 5px;">Водитель</span>
-                <span class="editable-field line-field" contenteditable="true" data-field="driverFio" style="flex: 1; font-size: 8.0pt; font-weight: bold; margin-right: 6px;">${v('driverFio')}</span>
+                <span class="editable-field line-field" contenteditable="true" data-field="driverFio" data-required="true" style="flex: 1; font-size: 8.0pt; font-weight: bold; margin-right: 6px;">${v('driverFio')}</span>
                 <span style="white-space: nowrap; padding-right: 3px;">Табельный номер</span>
               </div>
               <div style="display: flex; height: 1.2mm;">
@@ -899,7 +987,7 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
             <!-- Удостоверение № ... Класс ... -->
             <div style="display: flex; align-items: baseline;">
               <span style="white-space: nowrap; margin-right: 4px;">Удостоверение №</span>
-              <span class="editable-field line-field" contenteditable="true" data-field="driverLic" style="flex: 1; font-size: 7.8pt; font-weight: bold; margin-right: 8px;">${v('driverLic')}</span>
+              <span class="editable-field line-field" contenteditable="true" data-field="driverLic" data-required="true" style="flex: 1; font-size: 7.8pt; font-weight: bold; margin-right: 8px;">${v('driverLic')}</span>
               <span style="white-space: nowrap; margin-right: 4px;">Класс</span>
               <span class="editable-field line-field" contenteditable="true" data-field="driverClass" style="width: 28mm; font-size: 7.8pt; font-weight: bold; text-align: center;">${v('driverClass')}</span>
             </div>
@@ -1102,10 +1190,10 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
             <tbody>
               <tr style="height: 5.0mm;">
                 <td style="font-weight: bold;">выезд из гаража</td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_day">${v('t1_dep_day')}</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_month">${v('t1_dep_month')}</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_h">${v('t1_dep_h')}</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_m">${v('t1_dep_m')}</span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_day" data-required="true">${v('t1_dep_day')}</span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_month" data-required="true">${v('t1_dep_month')}</span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_h" data-required="true">${v('t1_dep_h')}</span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_m" data-required="true">${v('t1_dep_m')}</span></td>
                 <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_zero">${v('t1_dep_zero')}</span></td>
                 <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t1_odo_start">${v('t1_odo_start')}</span></td>
                 <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_act_dep">${v('t1_act_dep')}</span></td>
@@ -1173,10 +1261,10 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
             <tbody>
               <!-- Строка 1: Данные по топливу -->
               <tr style="height: 5.3mm;">
-                <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t2_fuelBrand">${v('t2_fuelBrand')}</span></td>
+                <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t2_fuelBrand" data-required="true">${v('t2_fuelBrand')}</span></td>
                 <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_fuelCode">${v('t2_fuelCode')}</span></td>
-                <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t2_fuelGiven">${v('t2_fuelGiven')}</span></td>
-                <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t2_fuelStart">${v('t2_fuelStart')}</span></td>
+                <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t2_fuelGiven" data-required="true">${v('t2_fuelGiven')}</span></td>
+                <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t2_fuelStart" data-required="true">${v('t2_fuelStart')}</span></td>
                 <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t2_fuelEnd">${v('t2_fuelEnd')}</span></td>
                 <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_fuelReturn">${v('t2_fuelReturn')}</span></td>
                 <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_fuelCoeff">${v('t2_fuelCoeff')}</span></td>
@@ -1269,10 +1357,10 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
         <tbody>
           <!-- Маршрут 1 (1 строка заказчика) -->
           <tr style="height: 3.6mm;">
-            <td><span class="editable-field" contenteditable="true" data-field="t3_client_1" style="font-weight: bold; white-space: nowrap;">${v('t3_client_1')}</span></td>
-            <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t3_arr_time_1">${v('t3_arr_time_1')}</span></td>
-            <td><span class="editable-field" contenteditable="true" data-field="t3_load_addr_1">${v('t3_load_addr_1')}</span></td>
-            <td><span class="editable-field" contenteditable="true" data-field="t3_unload_addr_1">${v('t3_unload_addr_1')}</span></td>
+            <td><span class="editable-field" contenteditable="true" data-field="t3_client_1" data-required="true" style="font-weight: bold; white-space: nowrap;">${v('t3_client_1')}</span></td>
+            <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t3_arr_time_1" data-required="true">${v('t3_arr_time_1')}</span></td>
+            <td><span class="editable-field" contenteditable="true" data-field="t3_load_addr_1" data-required="true">${v('t3_load_addr_1')}</span></td>
+            <td><span class="editable-field" contenteditable="true" data-field="t3_unload_addr_1" data-required="true">${v('t3_unload_addr_1')}</span></td>
             <td><span class="editable-field" contenteditable="true" data-field="t3_cargo_1" style="font-weight: bold;">${v('t3_cargo_1')}</span></td>
             <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t3_trips_1">${v('t3_trips_1')}</span></td>
             <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t3_dist_1">${v('t3_dist_1')}</span></td>
@@ -1354,7 +1442,7 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
           <div>Водительское удостоверение проверил, задание выдал,</div>
           <div style="display: flex; align-items: baseline; margin-top: 1.5px;">
             <span style="white-space: nowrap; margin-right: 3px;">выдать горючего</span>
-            <span class="editable-field line-field" contenteditable="true" data-field="fuelGivenDisp" style="flex: 1; text-align: center; font-weight: bold;">${v('fuelGivenDisp')}</span>
+            <span class="editable-field line-field" contenteditable="true" data-field="fuelGivenDisp" data-required="true" style="flex: 1; text-align: center; font-weight: bold;">${v('fuelGivenDisp')}</span>
             <span style="white-space: nowrap; margin-left: 3px;">литров</span>
           </div>
         </div>
@@ -1520,17 +1608,138 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
 
   <script>
     const initialValues = ${defaultDataJson};
+    const requiredFields = ${JSON.stringify(WAYBILL_4C_REQUIRED_FIELDS)};
     const currentVehReg = '${v('vehReg')}';
 
     // Шаблоны путевых листов (загружаются исключительно из базы данных созданные пользователем)
     let vehicleTemplates = {};
+    let toastTimer = null;
 
-    function showToast(msg, isSuccess = true) {
+    function normalizeFieldText(val) {
+      return (val || '').replace(/[\\u00A0\\u200B\\s]+/g, ' ').trim();
+    }
+
+    function escapeHtmlText(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function showToast(msg, isSuccess = true, durationMs = 3000) {
       const box = document.getElementById('toastBox');
       if (!box) return;
+      if (toastTimer) clearTimeout(toastTimer);
       box.style.display = 'block';
-      box.innerHTML = '<div style="background: ' + (isSuccess ? '#059669' : '#dc2626') + '; color: #fff; padding: 7px 14px; border-radius: 8px; font-size: 12px; font-weight: bold; box-shadow: 0 4px 12px rgba(0,0,0,0.25);">' + msg + '</div>';
-      setTimeout(() => { box.style.display = 'none'; }, 3000);
+      box.innerHTML = '<div style="background: ' + (isSuccess ? '#059669' : '#dc2626') + '; color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 12px; font-weight: bold; line-height: 1.35; box-shadow: 0 4px 12px rgba(0,0,0,0.25);">' + escapeHtmlText(msg) + '</div>';
+      toastTimer = setTimeout(() => { box.style.display = 'none'; }, durationMs);
+    }
+
+    function getMissingRequiredFields() {
+      const missing = [];
+      requiredFields.forEach(item => {
+        const el = document.querySelector('.editable-field[data-field="' + item.field + '"]');
+        const filled = el ? normalizeFieldText(el.innerText).length > 0 : false;
+        if (!filled) missing.push({ ...item, el });
+      });
+      return missing;
+    }
+
+    function updateRequiredValidation() {
+      const missingSet = new Set();
+      let filledCount = 0;
+
+      requiredFields.forEach(item => {
+        const el = document.querySelector('.editable-field[data-field="' + item.field + '"]');
+        if (!el) return;
+        el.setAttribute('data-required', 'true');
+        el.setAttribute('title', 'Обязательное поле: ' + item.label);
+        const filled = normalizeFieldText(el.innerText).length > 0;
+        const cell = el.closest('td');
+
+        el.classList.toggle('pl-required-empty', !filled);
+        el.classList.toggle('pl-required-filled', filled);
+        if (cell) {
+          cell.classList.toggle('pl-required-cell-empty', !filled);
+          cell.classList.toggle('pl-required-cell-filled', filled);
+        }
+
+        if (filled) filledCount++;
+        else missingSet.add(item.label);
+      });
+
+      const isComplete = missingSet.size === 0;
+      document.body.classList.toggle('pl-print-blocked', !isComplete);
+
+      const statusBtn = document.getElementById('requiredStatusBtn');
+      if (statusBtn) {
+        statusBtn.className = 'btn ' + (isComplete ? 'btn-success' : 'btn-danger');
+        statusBtn.textContent = (isComplete ? '✓ ' : '⚠️ ') + filledCount + '/' + requiredFields.length;
+        statusBtn.title = isComplete
+          ? 'Все обязательные поля заполнены — документ готов к печати'
+          : 'Не заполнены: ' + Array.from(missingSet).join(', ');
+      }
+
+      const printBtn = document.getElementById('printPlBtn');
+      if (printBtn) {
+        printBtn.classList.toggle('btn-print-locked', !isComplete);
+        printBtn.textContent = isComplete ? '🖨️ Печать PDF' : '🔒 Печать PDF';
+        printBtn.title = isComplete
+          ? 'Распечатать или сохранить в PDF'
+          : 'Заполните обязательные поля перед печатью (' + missingSet.size + ')';
+      }
+
+      const notice = document.getElementById('printBlockNotice');
+      if (notice) {
+        if (isComplete) {
+          notice.innerHTML = '';
+        } else {
+          notice.innerHTML = '<strong>Печать путевого листа заблокирована.</strong><br>Заполните обязательные поля (' + missingSet.size + '):<br>• ' + Array.from(missingSet).map(escapeHtmlText).join('<br>• ');
+        }
+      }
+
+      return missingSet;
+    }
+
+    function focusFirstMissingRequired(notify = true) {
+      updateRequiredValidation();
+      const missing = getMissingRequiredFields();
+      if (missing.length === 0) {
+        if (notify) showToast('✅ Все обязательные поля заполнены. Можно печатать.');
+        return true;
+      }
+
+      missing.forEach(item => {
+        if (!item.el) return;
+        item.el.classList.remove('pl-required-pulse');
+        void item.el.offsetWidth;
+        item.el.classList.add('pl-required-pulse');
+      });
+
+      const first = missing[0].el;
+      if (first) {
+        first.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => first.focus(), 120);
+      }
+
+      if (notify) {
+        const preview = missing.slice(0, 6).map(m => m.label).join(', ');
+        const tail = missing.length > 6 ? ' и еще ' + (missing.length - 6) : '';
+        showToast('⛔ Нельзя печатать! Заполните (' + missing.length + '): ' + preview + tail, false, 6000);
+      }
+      return false;
+    }
+
+    function handlePrintClick() {
+      if (!focusFirstMissingRequired(false)) {
+        const missing = getMissingRequiredFields();
+        const preview = missing.slice(0, 6).map(m => m.label).join(', ');
+        const tail = missing.length > 6 ? ' и еще ' + (missing.length - 6) : '';
+        showToast('⛔ Печать заблокирована! Заполните (' + missing.length + '): ' + preview + tail, false, 6000);
+        return;
+      }
+      window.print();
     }
 
     function normalizeReg(str) {
@@ -1791,6 +2000,7 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
       });
 
       renderTemplateSelector();
+      updateRequiredValidation();
       showToast('✅ Шаблон авто \"' + norm + '\" успешно применен в 1 клик!');
     }
 
@@ -1862,6 +2072,7 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
       document.querySelectorAll('.editable-field').forEach(el => {
         el.innerText = '';
       });
+      updateRequiredValidation();
     }
 
     function resetDefaultData() {
@@ -1872,9 +2083,34 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
         }
       });
       renderTemplateSelector();
+      updateRequiredValidation();
       showToast('🔄 Исходные данные из заявки восстановлены');
     }
 
+    // 1-клик фокус: клик в любую точку ячейки таблицы сразу активирует поле ввода
+    document.addEventListener('click', e => {
+      const target = e.target;
+      if (!target || !target.closest) return;
+      if (target.closest('.editable-field')) return;
+      const cell = target.closest('td');
+      if (cell) {
+        const inner = cell.querySelector('.editable-field[contenteditable="true"]');
+        if (inner) inner.focus();
+      }
+    });
+    document.addEventListener('input', e => {
+      if (e.target && e.target.closest && e.target.closest('.editable-field')) {
+        updateRequiredValidation();
+      }
+    });
+    document.addEventListener('blur', e => {
+      if (e.target && e.target.closest && e.target.closest('.editable-field')) {
+        updateRequiredValidation();
+      }
+    }, true);
+    window.addEventListener('beforeprint', () => {
+      updateRequiredValidation();
+    });
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') closeTemplateModal();
     });
@@ -1884,6 +2120,7 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
 
     // Инициализация при открытии страницы
     initTemplates();
+    updateRequiredValidation();
   </script>
 </body>
 </html>

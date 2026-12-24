@@ -88,12 +88,31 @@
         width: 297mm !important;
         height: auto !important;
       }
-      .print-hide {
+      .print-hide, #toastBox {
         display: none !important;
       }
-      .editable-field:hover, .editable-field:focus {
+      .print-block-notice {
+        display: none !important;
+      }
+      body.pl-print-blocked .pl-page {
+        display: none !important;
+      }
+      body.pl-print-blocked .print-block-notice {
+        display: block !important;
+      }
+      .editable-field,
+      .editable-field:hover,
+      .editable-field:focus,
+      .editable-field[data-required="true"],
+      .editable-field.pl-required-empty,
+      .editable-field.pl-required-filled,
+      .editable-field.pl-required-pulse,
+      td.pl-required-cell-empty,
+      td.pl-required-cell-filled {
         background: transparent !important;
+        box-shadow: none !important;
         outline: none !important;
+        animation: none !important;
       }
       .pl-page {
         width: 100% !important;
@@ -110,16 +129,87 @@
 
     .editable-field {
       outline: none;
-      min-height: 10px;
+      min-height: 12px;
       cursor: text;
-      transition: background-color 0.15s ease;
+      border-radius: 2px;
+      transition: background-color 0.12s ease, box-shadow 0.12s ease;
     }
-    .editable-field:hover {
-      background-color: #fef08a;
+    td:has(> .editable-field) {
+      cursor: text;
     }
-    .editable-field:focus {
+    table.pl-table td > .editable-field,
+    table.v-code-table td > .editable-field,
+    td > .editable-field[data-field="okpo"] {
+      display: block;
+      width: 100%;
+      height: 100%;
+      min-height: 13px;
+      padding: 1px 2px;
+      line-height: 1.15;
+    }
+    .editable-field:not([data-required="true"]):hover {
+      background-color: #f1f5f9;
+      box-shadow: inset 0 0 0 1px #cbd5e1;
+    }
+    .editable-field:not([data-required="true"]):focus {
       background-color: #fef9c3;
       box-shadow: inset 0 0 0 1px #ca8a04;
+    }
+    .editable-field[data-required="true"].pl-required-empty {
+      background-color: #fee2e2;
+      box-shadow: inset 0 0 0 1.5px #dc2626;
+    }
+    .editable-field[data-required="true"].pl-required-empty:hover {
+      background-color: #fecaca;
+    }
+    .editable-field[data-required="true"].pl-required-empty:focus {
+      background-color: #fef3c7;
+      box-shadow: inset 0 0 0 2px #d97706;
+    }
+    .editable-field[data-required="true"].pl-required-filled {
+      background-color: #ecfdf5;
+      box-shadow: inset 0 0 0 1px #16a34a;
+    }
+    .editable-field[data-required="true"].pl-required-filled:hover {
+      background-color: #d1fae5;
+    }
+    .editable-field[data-required="true"].pl-required-filled:focus {
+      background-color: #fef9c3;
+      box-shadow: inset 0 0 0 1.5px #ca8a04;
+    }
+    td.pl-required-cell-empty {
+      background-color: #fff1f2 !important;
+    }
+    td.pl-required-cell-filled {
+      background-color: #f0fdf4 !important;
+    }
+    @keyframes plPulse {
+      0%, 100% { box-shadow: inset 0 0 0 1.5px #dc2626; }
+      50% { box-shadow: inset 0 0 0 3px #b91c1c, 0 0 0 2px rgba(220, 38, 38, 0.35); }
+    }
+    .pl-required-pulse {
+      animation: plPulse 0.45s ease 3;
+    }
+    .btn-success { background: #16a34a; }
+    .btn-success:hover { background: #15803d; }
+    .btn-print-locked {
+      background: #64748b !important;
+    }
+    .btn-print-locked:hover {
+      background: #475569 !important;
+    }
+    .print-block-notice {
+      display: none;
+      max-width: 250mm;
+      margin: 20mm auto;
+      padding: 16px 20px;
+      border: 2px solid #dc2626;
+      border-radius: 8px;
+      font-family: Arial, sans-serif;
+      font-size: 12pt;
+      line-height: 1.4;
+      color: #7f1d1d;
+      background: #fef2f2;
     }
 
     /* Таблицы путевого листа 4-С */
@@ -163,6 +253,8 @@
       display: inline-block;
       vertical-align: bottom;
       padding: 0 2px;
+      min-width: 24px;
+      min-height: 13px;
     }
     .stamp-box {
       border: 1px solid #000;
@@ -226,9 +318,12 @@
     <div class="btn-group">
       <button class="btn btn-secondary" onclick="resetDefaultData()">🔄 Загрузить из заявки</button>
       <button class="btn btn-danger" onclick="clearAllFields()">🧹 Чистый бланк</button>
-      <button class="btn btn-primary" onclick="window.print()">🖨️ Печать PDF</button>
+      <button type="button" id="requiredStatusBtn" class="btn btn-danger" style="padding: 5px 10px; font-size: 11px; white-space: nowrap;" onclick="focusFirstMissingRequired()" title="Перейти к первому незаполненному обязательному полю">⚠️ 0/22</button>
+      <button id="printPlBtn" class="btn btn-primary" onclick="handlePrintClick()">🖨️ Печать PDF</button>
     </div>
   </div>
+  <div id="printBlockNotice" class="print-block-notice"></div>
+  <div id="toastBox" style="position: fixed; top: 12px; right: 16px; z-index: 99999; display: none; max-width: 440px;"></div>
 
   <!-- ======================== БЛАНК ФОРМЫ 4-С ======================== -->
   <div class="pl-page" id="waybillPage">
@@ -256,20 +351,20 @@
           <div style="display: flex; justify-content: center; align-items: flex-end; margin-top: 2px; font-size: 9.8pt; font-weight: bold;">
             <span style="white-space: nowrap; margin-right: 6px; padding-bottom: 3.5px;">грузового автомобиля</span>
             <div style="width: 26mm; margin-right: 6px;">
-              <span class="editable-field line-field" contenteditable="true" data-field="docSeries" style="width: 100%; text-align: center; font-size: 9.5pt;">26</span>
+              <span class="editable-field line-field" contenteditable="true" data-field="docSeries" data-required="true" style="width: 100%; text-align: center; font-size: 9.5pt;">26</span>
               <span class="sub-prompt" style="font-size: 6.2pt; margin-top: 0.5px;">(серия)</span>
             </div>
             <span style="white-space: nowrap; margin-right: 4px; padding-bottom: 3.5px;">№</span>
             <div style="width: 40mm;">
-              <span class="editable-field line-field" contenteditable="true" data-field="docNumber" style="width: 100%; text-align: center; font-size: 11pt; font-weight: bold;">10676</span>
+              <span class="editable-field line-field" contenteditable="true" data-field="docNumber" data-required="true" style="width: 100%; text-align: center; font-size: 11pt; font-weight: bold;">10676</span>
               <span style="display: block; height: 7px;"></span>
             </div>
           </div>
           <!-- Строка даты -->
           <div style="display: flex; justify-content: center; align-items: baseline; font-size: 8.8pt; font-weight: bold; margin-top: 0.5px;">
-            «&nbsp;<span class="editable-field line-field" contenteditable="true" data-field="docDay" style="width: 12mm; text-align: center;">02</span>&nbsp;»
-            &nbsp; &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="docMonth" style="width: 32mm; text-align: center;">ноября</span>&nbsp; &nbsp;
-            20&nbsp;<span class="editable-field line-field" contenteditable="true" data-field="docYear" style="width: 12mm; text-align: center;">26</span>&nbsp; г.
+            «&nbsp;<span class="editable-field line-field" contenteditable="true" data-field="docDay" data-required="true" style="width: 12mm; text-align: center;">02</span>&nbsp;»
+            &nbsp; &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="docMonth" data-required="true" style="width: 32mm; text-align: center;">ноября</span>&nbsp; &nbsp;
+            20&nbsp;<span class="editable-field line-field" contenteditable="true" data-field="docYear" data-required="true" style="width: 12mm; text-align: center;">26</span>&nbsp; г.
           </div>
         </div>
 
@@ -292,7 +387,7 @@
             <tr>
               <td style="border: none; text-align: right; padding-right: 6px; white-space: nowrap;">по ОКПО</td>
               <td style="border: 2px solid #000; text-align: center; width: 30mm; height: 5.5mm;">
-                <span class="editable-field" contenteditable="true" data-field="okpo">32166580</span>
+                <span class="editable-field" contenteditable="true" data-field="okpo"></span>
               </td>
             </tr>
           </table>
@@ -304,7 +399,7 @@
       <div style="margin-top: 1.5mm; display: flex; align-items: flex-end;">
         <div style="font-size: 9.2pt; font-weight: bold; white-space: nowrap; margin-right: 6px; padding-bottom: 3.5px;">Организация</div>
         <div style="flex: 1; margin-right: 6px;">
-          <span class="editable-field line-field" contenteditable="true" data-field="orgAddressPhone" style="width: 100%; font-weight: bold; font-size: 8.0pt;">ИП Нигамедьянов Александр Сергеевич, 624760, Свердловская обл., г. Верхняя Салда, ул. 25 Октября, д. 11, кв. 22, тел. +7 (922) 180-09-11</span>
+          <span class="editable-field line-field" contenteditable="true" data-field="orgAddressPhone" data-required="true" style="width: 100%; font-weight: bold; font-size: 8.0pt;">ИП Нигамедьянов Александр Сергеевич, 624760, Свердловская обл., г. Верхняя Салда, ул. 25 Октября, д. 11, кв. 22, тел. +7 (922) 180-09-11</span>
           <span class="sub-prompt" style="text-align: center; font-size: 6.2pt; margin-top: 0.5px;">(наименование, адрес и номер телефона)</span>
         </div>
         <!-- Распорка по ширине правого блока кодов (Форма по ОКУД / по ОКПО), чтобы подчеркивание Организации заканчивалось строго перед по ОКПО -->
@@ -343,13 +438,13 @@
             <!-- Марка автомобиля (пустая ячейка в Код напротив нее) -->
             <div style="display: flex; align-items: baseline; height: 3.9mm; line-height: 3.9mm;">
               <span style="white-space: nowrap; margin-right: 5px;">Марка автомобиля</span>
-              <span class="editable-field line-field" contenteditable="true" data-field="vehBrand" style="flex: 1; font-size: 7.8pt; font-weight: bold;">ГАЗ 2834-LM (Фургон)</span>
+              <span class="editable-field line-field" contenteditable="true" data-field="vehBrand" data-required="true" style="flex: 1; font-size: 7.8pt; font-weight: bold;">ГАЗ 2834-LM (Фургон)</span>
             </div>
             
             <!-- Государственный номерной знак -->
             <div style="display: flex; align-items: baseline; height: 3.9mm; line-height: 3.9mm;">
               <span style="white-space: nowrap; margin-right: 5px;">Государственный номерной знак</span>
-              <span class="editable-field line-field" contenteditable="true" data-field="vehReg" style="flex: 1; font-size: 8.0pt; font-weight: bold; letter-spacing: 0.5px; text-align: center; margin-right: 6px;">С 188 КС 196</span>
+              <span class="editable-field line-field" contenteditable="true" data-field="vehReg" data-required="true" style="flex: 1; font-size: 8.0pt; font-weight: bold; letter-spacing: 0.5px; text-align: center; margin-right: 6px;">С 188 КС 196</span>
               <span style="white-space: nowrap; padding-right: 3px;">Гаражный номер</span>
             </div>
             
@@ -357,7 +452,7 @@
             <div style="height: 4.8mm;">
               <div style="display: flex; align-items: baseline; height: 3.6mm;">
                 <span style="white-space: nowrap; margin-right: 5px;">Водитель</span>
-                <span class="editable-field line-field" contenteditable="true" data-field="driverFio" style="flex: 1; font-size: 8.0pt; font-weight: bold; margin-right: 6px;">Иванов И.И.</span>
+                <span class="editable-field line-field" contenteditable="true" data-field="driverFio" data-required="true" style="flex: 1; font-size: 8.0pt; font-weight: bold; margin-right: 6px;">Иванов И.И.</span>
                 <span style="white-space: nowrap; padding-right: 3px;">Табельный номер</span>
               </div>
               <div style="display: flex; height: 1.2mm;">
@@ -372,9 +467,9 @@
             <!-- Удостоверение № ... Класс ... -->
             <div style="display: flex; align-items: baseline;">
               <span style="white-space: nowrap; margin-right: 4px;">Удостоверение №</span>
-              <span class="editable-field line-field" contenteditable="true" data-field="driverLic" style="flex: 1; font-size: 7.8pt; font-weight: bold; margin-right: 8px;">99 45 273350</span>
+              <span class="editable-field line-field" contenteditable="true" data-field="driverLic" data-required="true" style="flex: 1; font-size: 7.8pt; font-weight: bold; margin-right: 8px;">99 45 273350</span>
               <span style="white-space: nowrap; margin-right: 4px;">Класс</span>
-              <span class="editable-field line-field" contenteditable="true" data-field="driverClass" style="width: 28mm; font-size: 7.8pt; font-weight: bold; text-align: center;">B, C, CE</span>
+              <span class="editable-field line-field" contenteditable="true" data-field="driverClass" style="width: 28mm; font-size: 7.8pt; font-weight: bold; text-align: center;"></span>
             </div>
 
             <!-- Лицензионная карточка -->
@@ -391,11 +486,11 @@
             <!-- Регистрационный № ... Серия ... № ... -->
             <div style="display: flex; align-items: baseline;">
               <span style="white-space: nowrap; margin-right: 4px;">Регистрационный №</span>
-              <span class="editable-field line-field" contenteditable="true" data-field="licRegNum" style="flex: 1; font-size: 7.4pt; margin-right: 8px;">ЛО-66/096</span>
+              <span class="editable-field line-field" contenteditable="true" data-field="licRegNum" style="flex: 1; font-size: 7.4pt; margin-right: 8px;"></span>
               <span style="white-space: nowrap; margin-right: 4px;">Серия</span>
-              <span class="editable-field line-field" contenteditable="true" data-field="licSeries" style="width: 18mm; font-size: 7.4pt; text-align: center; margin-right: 8px;">АА</span>
+              <span class="editable-field line-field" contenteditable="true" data-field="licSeries" style="width: 18mm; font-size: 7.4pt; text-align: center; margin-right: 8px;"></span>
               <span style="white-space: nowrap; margin-right: 4px;">№</span>
-              <span class="editable-field line-field" contenteditable="true" data-field="licNumber" style="width: 22mm; font-size: 7.4pt; text-align: center;">014829</span>
+              <span class="editable-field line-field" contenteditable="true" data-field="licNumber" style="width: 22mm; font-size: 7.4pt; text-align: center;"></span>
             </div>
           </div>
 
@@ -404,10 +499,10 @@
             <!-- Прицеп 1 -->
             <div style="display: flex; justify-content: space-between; align-items: baseline;">
               <div style="width: 32%;">
-                Прицеп 1 &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="pr1_brand" style="width: calc(100% - 48px); font-size: 7.0pt;">—</span>
+                Прицеп 1 &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="pr1_brand" style="width: calc(100% - 48px); font-size: 7.0pt;"></span>
               </div>
               <div style="width: 42%;">
-                Гос. № &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="pr1_reg" style="width: calc(100% - 48px); text-align: center; font-size: 7.0pt;">—</span>
+                Гос. № &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="pr1_reg" style="width: calc(100% - 48px); text-align: center; font-size: 7.0pt;"></span>
               </div>
               <div style="width: 26%; text-align: right; padding-right: 3px;">
                 Гаражный номер
@@ -416,10 +511,10 @@
             <!-- Прицеп 2 -->
             <div style="display: flex; justify-content: space-between; align-items: baseline;">
               <div style="width: 32%;">
-                Прицеп 2 &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="pr2_brand" style="width: calc(100% - 48px); font-size: 7.0pt;">—</span>
+                Прицеп 2 &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="pr2_brand" style="width: calc(100% - 48px); font-size: 7.0pt;"></span>
               </div>
               <div style="width: 42%;">
-                Гос. № &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="pr2_reg" style="width: calc(100% - 48px); text-align: center; font-size: 7.0pt;">—</span>
+                Гос. № &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="pr2_reg" style="width: calc(100% - 48px); text-align: center; font-size: 7.0pt;"></span>
               </div>
               <div style="width: 26%; text-align: right; padding-right: 3px;">
                 Гаражный номер
@@ -428,10 +523,10 @@
             <!-- Прицеп 3 -->
             <div style="display: flex; justify-content: space-between; align-items: baseline;">
               <div style="width: 32%;">
-                Прицеп 3 &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="pr3_brand" style="width: calc(100% - 48px); font-size: 7.0pt;">—</span>
+                Прицеп 3 &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="pr3_brand" style="width: calc(100% - 48px); font-size: 7.0pt;"></span>
               </div>
               <div style="width: 42%;">
-                Гос. № &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="pr3_reg" style="width: calc(100% - 48px); text-align: center; font-size: 7.0pt;">—</span>
+                Гос. № &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="pr3_reg" style="width: calc(100% - 48px); text-align: center; font-size: 7.0pt;"></span>
               </div>
               <div style="width: 26%; text-align: right; padding-right: 3px;">
                 Гаражный номер
@@ -440,10 +535,10 @@
             <!-- Прицеп 4 -->
             <div style="display: flex; justify-content: space-between; align-items: baseline;">
               <div style="width: 32%;">
-                Прицеп 4 &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="pr4_brand" style="width: calc(100% - 48px); font-size: 7.0pt;">—</span>
+                Прицеп 4 &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="pr4_brand" style="width: calc(100% - 48px); font-size: 7.0pt;"></span>
               </div>
               <div style="width: 42%;">
-                Гос. № &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="pr4_reg" style="width: calc(100% - 48px); text-align: center; font-size: 7.0pt;">—</span>
+                Гос. № &nbsp;<span class="editable-field line-field" contenteditable="true" data-field="pr4_reg" style="width: calc(100% - 48px); text-align: center; font-size: 7.0pt;"></span>
               </div>
               <div style="width: 26%; text-align: right; padding-right: 3px;">
                 Гаражный номер
@@ -452,7 +547,7 @@
             <!-- Сопровождающие лица -->
             <div style="display: flex; align-items: baseline; height: 3.5mm;">
               <span style="white-space: nowrap; margin-right: 4px;">Сопровождающие лица:</span>
-              <span class="editable-field line-field" contenteditable="true" data-field="escortPersons" style="flex: 1; font-size: 7.0pt;">—</span>
+              <span class="editable-field line-field" contenteditable="true" data-field="escortPersons" style="flex: 1; font-size: 7.0pt;"></span>
             </div>
           </div>
 
@@ -471,15 +566,15 @@
             <tbody>
               <!-- 1. Режим работы -->
               <tr style="height: 3.9mm;">
-                <td style="border: 1.2px solid #000;"><span class="editable-field" contenteditable="true" data-field="code_workMode">1</span></td>
+                <td style="border: 1.2px solid #000;"><span class="editable-field" contenteditable="true" data-field="code_workMode"></span></td>
               </tr>
               <!-- 2. Колонна -->
               <tr style="height: 3.9mm;">
-                <td style="border: 1.2px solid #000;"><span class="editable-field" contenteditable="true" data-field="code_col">1</span></td>
+                <td style="border: 1.2px solid #000;"><span class="editable-field" contenteditable="true" data-field="code_col"></span></td>
               </tr>
               <!-- 3. Бригада -->
               <tr style="height: 3.9mm;">
-                <td style="border: 1.2px solid #000;"><span class="editable-field" contenteditable="true" data-field="code_brig">1</span></td>
+                <td style="border: 1.2px solid #000;"><span class="editable-field" contenteditable="true" data-field="code_brig"></span></td>
               </tr>
               <!-- 4. Пустая ячейка под разделительной чертой (Скриншот пользователя!) -->
               <tr style="height: 3.9mm;">
@@ -487,11 +582,11 @@
               </tr>
               <!-- 5. Гаражный номер авто -->
               <tr style="height: 3.9mm;">
-                <td style="border: 1.2px solid #000;"><span class="editable-field" contenteditable="true" data-field="vehGarage">096</span></td>
+                <td style="border: 1.2px solid #000;"><span class="editable-field" contenteditable="true" data-field="vehGarage"></span></td>
               </tr>
               <!-- 6. Табельный номер водителя -->
               <tr style="height: 3.9mm;">
-                <td style="border: 1.2px solid #000;"><span class="editable-field" contenteditable="true" data-field="driverTab">096</span></td>
+                <td style="border: 1.2px solid #000;"><span class="editable-field" contenteditable="true" data-field="driverTab"></span></td>
               </tr>
             </tbody>
           </table>
@@ -504,19 +599,19 @@
             <tbody>
               <!-- Прицеп 1 -->
               <tr style="height: 5.25mm;">
-                <td style="border: 1.2px solid #000;"><span class="editable-field" contenteditable="true" data-field="code_pr1">—</span></td>
+                <td style="border: 1.2px solid #000;"><span class="editable-field" contenteditable="true" data-field="code_pr1"></span></td>
               </tr>
               <!-- Прицеп 2 -->
               <tr style="height: 5.25mm;">
-                <td style="border: 1.2px solid #000;"><span class="editable-field" contenteditable="true" data-field="code_pr2">—</span></td>
+                <td style="border: 1.2px solid #000;"><span class="editable-field" contenteditable="true" data-field="code_pr2"></span></td>
               </tr>
               <!-- Прицеп 3 -->
               <tr style="height: 5.25mm;">
-                <td style="border: 1.2px solid #000;"><span class="editable-field" contenteditable="true" data-field="code_pr3">—</span></td>
+                <td style="border: 1.2px solid #000;"><span class="editable-field" contenteditable="true" data-field="code_pr3"></span></td>
               </tr>
               <!-- Прицеп 4 -->
               <tr style="height: 5.25mm;">
-                <td style="border: 1.2px solid #000;"><span class="editable-field" contenteditable="true" data-field="code_pr4">—</span></td>
+                <td style="border: 1.2px solid #000;"><span class="editable-field" contenteditable="true" data-field="code_pr4"></span></td>
               </tr>
             </tbody>
           </table>
@@ -575,23 +670,23 @@
             <tbody>
               <tr style="height: 5.0mm;">
                 <td style="font-weight: bold;">выезд из гаража</td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_day">02</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_month">11</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_h">08</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_m">00</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_zero">0</span></td>
-                <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t1_odo_start">120 500</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_act_dep">02.11 &nbsp;08:00</span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_day" data-required="true">02</span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_month" data-required="true">11</span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_h" data-required="true">08</span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_m" data-required="true">00</span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_dep_zero"></span></td>
+                <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t1_odo_start"></span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_act_dep"></span></td>
               </tr>
               <tr style="height: 5.0mm;">
                 <td style="font-weight: bold;">возвращение в гараж</td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_arr_day">02</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_arr_month">11</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_arr_h">18</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_arr_m">00</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_arr_zero">0</span></td>
-                <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t1_odo_end">120 850</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_act_arr">02.11 &nbsp;17:35</span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_arr_day"></span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_arr_month"></span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_arr_h"></span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_arr_m"></span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_arr_zero"></span></td>
+                <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t1_odo_end"></span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t1_act_arr"></span></td>
               </tr>
             </tbody>
           </table>
@@ -646,15 +741,15 @@
             <tbody>
               <!-- Строка 1: Данные по топливу -->
               <tr style="height: 5.3mm;">
-                <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t2_fuelBrand">ДТ</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_fuelCode">03</span></td>
-                <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t2_fuelGiven">150</span></td>
-                <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t2_fuelStart">45</span></td>
-                <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t2_fuelEnd">65</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_fuelReturn">0</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_fuelCoeff">—</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_specTime">—</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_engTime">08:30</span></td>
+                <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t2_fuelBrand" data-required="true">ДТ</span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_fuelCode"></span></td>
+                <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t2_fuelGiven" data-required="true">150</span></td>
+                <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t2_fuelStart" data-required="true">45</span></td>
+                <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t2_fuelEnd"></span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_fuelReturn"></span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_fuelCoeff"></span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_specTime"></span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_engTime"></span></td>
               </tr>
               <!-- Строка 2: Пустая строка -->
               <tr style="height: 5.3mm;">
@@ -684,11 +779,11 @@
               </tr>
               <!-- Строка 5: места где они должны подписываться -->
               <tr style="height: 5.0mm; font-size: 6.2pt;">
-                <td colspan="3" style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_sig_refueler">Шахмаев</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_sig_mech_out">Нигомедьянов</span></td>
-                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_sig_mech_in">Нигомедьянов</span></td>
-                <td colspan="2" style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_sig_refueler_ret">Шахмаев</span></td>
-                <td colspan="2" style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_sig_disp">Шахмаев</span></td>
+                <td colspan="3" style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_sig_refueler"></span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_sig_mech_out"></span></td>
+                <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_sig_mech_in"></span></td>
+                <td colspan="2" style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_sig_refueler_ret"></span></td>
+                <td colspan="2" style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t2_sig_disp"></span></td>
               </tr>
             </tbody>
           </table>
@@ -742,14 +837,14 @@
         <tbody>
           <!-- Маршрут 1 (1 строка заказчика) -->
           <tr style="height: 3.6mm;">
-            <td><span class="editable-field" contenteditable="true" data-field="t3_client_1" style="font-weight: bold; white-space: nowrap;">ПАО «Корпорация ВСМПО-АВИСМА»</span></td>
-            <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t3_arr_time_1">09:30</span></td>
-            <td><span class="editable-field" contenteditable="true" data-field="t3_load_addr_1">г. Заречный, промзона БЗСК, д 2</span></td>
-            <td><span class="editable-field" contenteditable="true" data-field="t3_unload_addr_1">г. Верхняя Салда, ул. Парковая, д 1</span></td>
-            <td><span class="editable-field" contenteditable="true" data-field="t3_cargo_1" style="font-weight: bold;">Металлопрокат</span></td>
-            <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t3_trips_1">1</span></td>
-            <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t3_dist_1">350</span></td>
-            <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t3_tons_1">3.10</span></td>
+            <td><span class="editable-field" contenteditable="true" data-field="t3_client_1" data-required="true" style="font-weight: bold; white-space: nowrap;">ПАО «Корпорация ВСМПО-АВИСМА»</span></td>
+            <td style="text-align: center;"><span class="editable-field" contenteditable="true" data-field="t3_arr_time_1" data-required="true">09:30</span></td>
+            <td><span class="editable-field" contenteditable="true" data-field="t3_load_addr_1" data-required="true">г. Заречный, промзона БЗСК, д 2</span></td>
+            <td><span class="editable-field" contenteditable="true" data-field="t3_unload_addr_1" data-required="true">г. Верхняя Салда, ул. Парковая, д 1</span></td>
+            <td><span class="editable-field" contenteditable="true" data-field="t3_cargo_1" style="font-weight: bold;"></span></td>
+            <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t3_trips_1"></span></td>
+            <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t3_dist_1"></span></td>
+            <td style="text-align: center; font-weight: bold;"><span class="editable-field" contenteditable="true" data-field="t3_tons_1"></span></td>
           </tr>
           <!-- Маршрут 2 -->
           <tr style="height: 3.6mm;">
@@ -810,7 +905,7 @@
           <tr style="height: 3.6mm; font-weight: bold;">
             <td colspan="5" style="border: none; border-left: 1.8px solid #000; border-bottom: 1.8px solid #000;"></td>
             <td colspan="2" style="text-align: right; border: 1.8px solid #000; padding-right: 6px;">Итого</td>
-            <td style="text-align: center; border: 1.8px solid #000;"><span class="editable-field" contenteditable="true" data-field="t3_total_tons">3.10</span></td>
+            <td style="text-align: center; border: 1.8px solid #000;"><span class="editable-field" contenteditable="true" data-field="t3_total_tons"></span></td>
           </tr>
         </tbody>
       </table>
@@ -827,7 +922,7 @@
           <div>Водительское удостоверение проверил, задание выдал,</div>
           <div style="display: flex; align-items: baseline; margin-top: 1.5px;">
             <span style="white-space: nowrap; margin-right: 3px;">выдать горючего</span>
-            <span class="editable-field line-field" contenteditable="true" data-field="fuelGivenDisp" style="flex: 1; text-align: center; font-weight: bold;">150</span>
+            <span class="editable-field line-field" contenteditable="true" data-field="fuelGivenDisp" data-required="true" style="flex: 1; text-align: center; font-weight: bold;">150</span>
             <span style="white-space: nowrap; margin-left: 3px;">литров</span>
           </div>
         </div>
@@ -836,11 +931,11 @@
         <div style="display: flex; align-items: flex-end; margin-top: 1.5px;">
           <span style="font-weight: bold; margin-right: 4px; padding-bottom: 3px;">Диспетчер</span>
           <div style="width: 20mm; margin-right: 4px;">
-            <span class="editable-field line-field" contenteditable="true" data-field="dispSig" style="width: 100%; text-align: center;">Шахмаев</span>
+            <span class="editable-field line-field" contenteditable="true" data-field="dispSig" style="width: 100%; text-align: center;"></span>
             <span class="sub-prompt">(подпись)</span>
           </div>
           <div style="flex: 1;">
-            <span class="editable-field line-field" contenteditable="true" data-field="dispFio" style="width: 100%; text-align: center; font-weight: bold;">Шахмаев А.О.</span>
+            <span class="editable-field line-field" contenteditable="true" data-field="dispFio" style="width: 100%; text-align: center; font-weight: bold;"></span>
             <span class="sub-prompt">(расшифровка подписи)</span>
           </div>
         </div>
@@ -856,15 +951,15 @@
             <div style="flex: 1;">
               <div style="display: flex; gap: 3px;">
                 <div style="width: 18mm;">
-                  <span class="editable-field line-field" contenteditable="true" data-field="medRole" style="width: 100%; text-align: center; font-size: 5.1pt;">Медсестра</span>
+                  <span class="editable-field line-field" contenteditable="true" data-field="medRole" style="width: 100%; text-align: center; font-size: 5.1pt;"></span>
                   <span class="sub-prompt">(должность)</span>
                 </div>
                 <div style="width: 14mm;">
-                  <span class="editable-field line-field" contenteditable="true" data-field="medSig" style="width: 100%; text-align: center; font-size: 5.1pt;">Шахмаева</span>
+                  <span class="editable-field line-field" contenteditable="true" data-field="medSig" style="width: 100%; text-align: center; font-size: 5.1pt;"></span>
                   <span class="sub-prompt">(подпись)</span>
                 </div>
                 <div style="flex: 1;">
-                  <span class="editable-field line-field" contenteditable="true" data-field="medFio" style="width: 100%; text-align: center; font-weight: bold; font-size: 5.1pt;">Шахмаева О.В.</span>
+                  <span class="editable-field line-field" contenteditable="true" data-field="medFio" style="width: 100%; text-align: center; font-weight: bold; font-size: 5.1pt;"></span>
                   <span class="sub-prompt">(расшифровка подписи)</span>
                 </div>
               </div>
@@ -893,11 +988,11 @@
         <div style="display: flex; align-items: flex-end;">
           <span style="white-space: nowrap; margin-right: 4px; padding-bottom: 3px;">Выезд разрешен. &nbsp;<b>Механик</b></span>
           <div style="width: 22mm; margin-right: 4px;">
-            <span class="editable-field line-field" contenteditable="true" data-field="mechOutSig" style="width: 100%; text-align: center;">Нигомедьянов</span>
+            <span class="editable-field line-field" contenteditable="true" data-field="mechOutSig" style="width: 100%; text-align: center;"></span>
             <span class="sub-prompt">(подпись)</span>
           </div>
           <div style="flex: 1;">
-            <span class="editable-field line-field" contenteditable="true" data-field="mechOutFio" style="width: 100%; text-align: center; font-weight: bold;">Нигомедьянов Р.Р.</span>
+            <span class="editable-field line-field" contenteditable="true" data-field="mechOutFio" style="width: 100%; text-align: center; font-weight: bold;"></span>
             <span class="sub-prompt">(расшифровка подписи)</span>
           </div>
         </div>
@@ -906,11 +1001,11 @@
         <div style="display: flex; align-items: flex-end;">
           <span style="white-space: nowrap; margin-right: 4px; padding-bottom: 3px;">Автомобиль принял <b>Водитель</b></span>
           <div style="width: 22mm; margin-right: 4px;">
-            <span class="editable-field line-field" contenteditable="true" data-field="driverAcceptSig" style="width: 100%; text-align: center;">Никифоров</span>
+            <span class="editable-field line-field" contenteditable="true" data-field="driverAcceptSig" style="width: 100%; text-align: center;"></span>
             <span class="sub-prompt">(подпись)</span>
           </div>
           <div style="flex: 1;">
-            <span class="editable-field line-field" contenteditable="true" data-field="driverAcceptFio" style="width: 100%; text-align: center; font-weight: bold;">Никифоров Д.В.</span>
+            <span class="editable-field line-field" contenteditable="true" data-field="driverAcceptFio" style="width: 100%; text-align: center; font-weight: bold;"></span>
             <span class="sub-prompt">(расшифровка подписи)</span>
           </div>
         </div>
@@ -929,11 +1024,11 @@
         <div style="display: flex; align-items: flex-end;">
           <span style="white-space: nowrap; margin-right: 4px; padding-bottom: 3px;">Сдал &nbsp;<b>водитель</b></span>
           <div style="width: 22mm; margin-right: 4px;">
-            <span class="editable-field line-field" contenteditable="true" data-field="retDriverSig" style="width: 100%; text-align: center;">Никифоров</span>
+            <span class="editable-field line-field" contenteditable="true" data-field="retDriverSig" style="width: 100%; text-align: center;"></span>
             <span class="sub-prompt">(подпись)</span>
           </div>
           <div style="flex: 1;">
-            <span class="editable-field line-field" contenteditable="true" data-field="retDriverFio" style="width: 100%; text-align: center; font-weight: bold;">Никифоров Д.В.</span>
+            <span class="editable-field line-field" contenteditable="true" data-field="retDriverFio" style="width: 100%; text-align: center; font-weight: bold;"></span>
             <span class="sub-prompt">(расшифровка подписи)</span>
           </div>
         </div>
@@ -942,11 +1037,11 @@
         <div style="display: flex; align-items: flex-end;">
           <span style="white-space: nowrap; margin-right: 4px; padding-bottom: 3px;">Принял &nbsp;<b>механик</b></span>
           <div style="width: 22mm; margin-right: 4px;">
-            <span class="editable-field line-field" contenteditable="true" data-field="retMechSig" style="width: 100%; text-align: center;">Нигомедьянов</span>
+            <span class="editable-field line-field" contenteditable="true" data-field="retMechSig" style="width: 100%; text-align: center;"></span>
             <span class="sub-prompt">(подпись)</span>
           </div>
           <div style="flex: 1;">
-            <span class="editable-field line-field" contenteditable="true" data-field="retMechFio" style="width: 100%; text-align: center; font-weight: bold;">Нигомедьянов Р.Р.</span>
+            <span class="editable-field line-field" contenteditable="true" data-field="retMechFio" style="width: 100%; text-align: center; font-weight: bold;"></span>
             <span class="sub-prompt">(расшифровка подписи)</span>
           </div>
         </div>
@@ -962,13 +1057,13 @@
           <div style="display: flex; align-items: baseline; margin-top: 1px;">
             <span style="font-size: 6.5pt; white-space: nowrap; margin-right: 3px;">автотранспорта:</span>
             <!-- Подчеркивание 1 -->
-            <span class="editable-field line-field" contenteditable="true" data-field="note1" style="flex: 1; font-size: 6.2pt;">Замечаний к ТС и водителю нет.</span>
+            <span class="editable-field line-field" contenteditable="true" data-field="note1" style="flex: 1; font-size: 6.2pt;"></span>
           </div>
         </div>
 
         <!-- Подчеркивание 2 -->
         <div style="margin-top: 2px;">
-          <span class="editable-field line-field" contenteditable="true" data-field="note2" style="width: 100%; font-size: 6.2pt;">Груз сдан полностью по ТН № 10676.</span>
+          <span class="editable-field line-field" contenteditable="true" data-field="note2" style="width: 100%; font-size: 6.2pt;"></span>
         </div>
 
         <!-- Подчеркивание 3 -->
@@ -1000,11 +1095,165 @@
       }
     });
 
+    const requiredFields = [
+      { field: 'docSeries', label: 'Серия путевого листа' },
+      { field: 'docNumber', label: 'Номер путевого листа' },
+      { field: 'docDay', label: 'Дата: число' },
+      { field: 'docMonth', label: 'Дата: месяц' },
+      { field: 'docYear', label: 'Дата: год' },
+      { field: 'orgAddressPhone', label: 'Организация (наименование, адрес, тел.)' },
+      { field: 'vehBrand', label: 'Марка автомобиля' },
+      { field: 'vehReg', label: 'Государственный номерной знак' },
+      { field: 'driverFio', label: 'Водитель (ФИО)' },
+      { field: 'driverLic', label: 'Удостоверение №' },
+      { field: 't1_dep_day', label: 'Выезд из гаража: число' },
+      { field: 't1_dep_month', label: 'Выезд из гаража: месяц' },
+      { field: 't1_dep_h', label: 'Выезд из гаража: ч.' },
+      { field: 't1_dep_m', label: 'Выезд из гаража: мин.' },
+      { field: 't2_fuelBrand', label: 'Горючее: марка' },
+      { field: 't2_fuelGiven', label: 'Горючее: выдано, л' },
+      { field: 't2_fuelStart', label: 'Горючее: остаток при выезде, л' },
+      { field: 't3_client_1', label: 'Задание (стр. 1): заказчик' },
+      { field: 't3_arr_time_1', label: 'Задание (стр. 1): время прибытия' },
+      { field: 't3_load_addr_1', label: 'Задание (стр. 1): погрузка' },
+      { field: 't3_unload_addr_1', label: 'Задание (стр. 1): разгрузка' },
+      { field: 'fuelGivenDisp', label: 'Выдать горючего (литров)' }
+    ];
+    let toastTimer = null;
+
+    function normalizeFieldText(val) {
+      return (val || '').replace(/[\u00A0\u200B\s]+/g, ' ').trim();
+    }
+
+    function escapeHtmlText(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function showToast(msg, isSuccess = true, durationMs = 3000) {
+      const box = document.getElementById('toastBox');
+      if (!box) return;
+      if (toastTimer) clearTimeout(toastTimer);
+      box.style.display = 'block';
+      box.innerHTML = '<div style="background: ' + (isSuccess ? '#059669' : '#dc2626') + '; color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 12px; font-weight: bold; line-height: 1.35; box-shadow: 0 4px 12px rgba(0,0,0,0.25);">' + escapeHtmlText(msg) + '</div>';
+      toastTimer = setTimeout(() => { box.style.display = 'none'; }, durationMs);
+    }
+
+    function getMissingRequiredFields() {
+      const missing = [];
+      requiredFields.forEach(item => {
+        const el = document.querySelector('.editable-field[data-field="' + item.field + '"]');
+        const filled = el ? normalizeFieldText(el.innerText).length > 0 : false;
+        if (!filled) missing.push({ ...item, el });
+      });
+      return missing;
+    }
+
+    function updateRequiredValidation() {
+      const missingSet = new Set();
+      let filledCount = 0;
+
+      requiredFields.forEach(item => {
+        const el = document.querySelector('.editable-field[data-field="' + item.field + '"]');
+        if (!el) return;
+        el.setAttribute('data-required', 'true');
+        el.setAttribute('title', 'Обязательное поле: ' + item.label);
+        const filled = normalizeFieldText(el.innerText).length > 0;
+        const cell = el.closest('td');
+
+        el.classList.toggle('pl-required-empty', !filled);
+        el.classList.toggle('pl-required-filled', filled);
+        if (cell) {
+          cell.classList.toggle('pl-required-cell-empty', !filled);
+          cell.classList.toggle('pl-required-cell-filled', filled);
+        }
+
+        if (filled) filledCount++;
+        else missingSet.add(item.label);
+      });
+
+      const isComplete = missingSet.size === 0;
+      document.body.classList.toggle('pl-print-blocked', !isComplete);
+
+      const statusBtn = document.getElementById('requiredStatusBtn');
+      if (statusBtn) {
+        statusBtn.className = 'btn ' + (isComplete ? 'btn-success' : 'btn-danger');
+        statusBtn.textContent = (isComplete ? '✓ ' : '⚠️ ') + filledCount + '/' + requiredFields.length;
+        statusBtn.title = isComplete
+          ? 'Все обязательные поля заполнены — документ готов к печати'
+          : 'Не заполнены: ' + Array.from(missingSet).join(', ');
+      }
+
+      const printBtn = document.getElementById('printPlBtn');
+      if (printBtn) {
+        printBtn.classList.toggle('btn-print-locked', !isComplete);
+        printBtn.textContent = isComplete ? '🖨️ Печать PDF' : '🔒 Печать PDF';
+        printBtn.title = isComplete
+          ? 'Распечатать или сохранить в PDF'
+          : 'Заполните обязательные поля перед печатью (' + missingSet.size + ')';
+      }
+
+      const notice = document.getElementById('printBlockNotice');
+      if (notice) {
+        if (isComplete) {
+          notice.innerHTML = '';
+        } else {
+          notice.innerHTML = '<strong>Печать путевого листа заблокирована.</strong><br>Заполните обязательные поля (' + missingSet.size + '):<br>• ' + Array.from(missingSet).map(escapeHtmlText).join('<br>• ');
+        }
+      }
+
+      return missingSet;
+    }
+
+    function focusFirstMissingRequired(notify = true) {
+      updateRequiredValidation();
+      const missing = getMissingRequiredFields();
+      if (missing.length === 0) {
+        if (notify) showToast('✅ Все обязательные поля заполнены. Можно печатать.');
+        return true;
+      }
+
+      missing.forEach(item => {
+        if (!item.el) return;
+        item.el.classList.remove('pl-required-pulse');
+        void item.el.offsetWidth;
+        item.el.classList.add('pl-required-pulse');
+      });
+
+      const first = missing[0].el;
+      if (first) {
+        first.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => first.focus(), 120);
+      }
+
+      if (notify) {
+        const preview = missing.slice(0, 6).map(m => m.label).join(', ');
+        const tail = missing.length > 6 ? ' и еще ' + (missing.length - 6) : '';
+        showToast('⛔ Нельзя печатать! Заполните (' + missing.length + '): ' + preview + tail, false, 6000);
+      }
+      return false;
+    }
+
+    function handlePrintClick() {
+      if (!focusFirstMissingRequired(false)) {
+        const missing = getMissingRequiredFields();
+        const preview = missing.slice(0, 6).map(m => m.label).join(', ');
+        const tail = missing.length > 6 ? ' и еще ' + (missing.length - 6) : '';
+        showToast('⛔ Печать заблокирована! Заполните (' + missing.length + '): ' + preview + tail, false, 6000);
+        return;
+      }
+      window.print();
+    }
+
     function clearAllFields() {
       if (!confirm('Очистить все поля бланка? Документ станет абсолютно пустым для ручного заполнения.')) return;
       document.querySelectorAll('.editable-field').forEach(el => {
         el.innerText = '';
       });
+      updateRequiredValidation();
     }
 
     function resetDefaultData() {
@@ -1014,7 +1263,34 @@
           el.innerText = initialValues[field];
         }
       });
+      updateRequiredValidation();
     }
+
+    document.addEventListener('click', e => {
+      const target = e.target;
+      if (!target || !target.closest) return;
+      if (target.closest('.editable-field')) return;
+      const cell = target.closest('td');
+      if (cell) {
+        const inner = cell.querySelector('.editable-field[contenteditable="true"]');
+        if (inner) inner.focus();
+      }
+    });
+    document.addEventListener('input', e => {
+      if (e.target && e.target.closest && e.target.closest('.editable-field')) {
+        updateRequiredValidation();
+      }
+    });
+    document.addEventListener('blur', e => {
+      if (e.target && e.target.closest && e.target.closest('.editable-field')) {
+        updateRequiredValidation();
+      }
+    }, true);
+    window.addEventListener('beforeprint', () => {
+      updateRequiredValidation();
+    });
+
+    updateRequiredValidation();
   </script>
 </body>
 </html>
