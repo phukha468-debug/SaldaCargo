@@ -98,6 +98,43 @@ export interface TransportWaybillData {
   };
 }
 
+export interface TransportWaybillRequiredField {
+  field: string;
+  label: string;
+}
+
+export const TN_REQUIRED_FIELDS: readonly TransportWaybillRequiredField[] = [
+  { field: 'shipperName', label: 'п. 1 Грузоотправитель' },
+  { field: 'clientName', label: 'п. 1а Заказчик' },
+  { field: 'consigneeName', label: 'п. 2 Грузополучатель' },
+  { field: 'cargoName', label: 'п. 3 Наименование груза' },
+  { field: 'cargoPlaces', label: 'п. 3 Количество мест' },
+  { field: 'driverFio', label: 'п. 6 Реквизиты водителя' },
+  { field: 'vehicleModel', label: 'п. 7 Тип, марка ТС' },
+  { field: 'vehicleRegNumber', label: 'п. 7 Рег. номер ТС' },
+  { field: 'loadingAddress', label: 'п. 8 Адрес места погрузки' },
+  { field: 'driverSignFio', label: 'п. 8 ФИО и подпись водителя' },
+  { field: 'unloadingAddress', label: 'п. 10 Адрес места выгрузки' },
+  { field: 'driverUnloadSign', label: 'п. 10 Подпись и расшифровка водителя' },
+  { field: 'priceNoVat', label: 'п. 12 Стоимость перевозки без налога' },
+];
+
+export function isWaybillFieldFilled(value?: string | null): boolean {
+  if (!value) return false;
+  return (
+    value
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/[\u00A0\u200B\s]+/g, ' ')
+      .trim().length > 0
+  );
+}
+
+export function getMissingRequiredWaybillFields(
+  fields: Record<string, string | undefined | null>,
+): TransportWaybillRequiredField[] {
+  return TN_REQUIRED_FIELDS.filter((item) => !isWaybillFieldFilled(fields[item.field]));
+}
+
 export function generateTransportWaybillHtml(
   data: TransportWaybillData,
   options?: { isEmpty?: boolean },
@@ -402,12 +439,33 @@ export function generateTransportWaybillHtml(
         background: #fff !important;
         padding: 0 !important;
       }
-      .print-hide, .modal-backdrop-wrap {
+      .print-hide, .modal-backdrop-wrap, #toastBox {
         display: none !important;
       }
-      .editable-field:hover, .editable-field:focus {
+      .print-block-notice {
+        display: none !important;
+      }
+      body.tn-print-blocked .tn-page {
+        display: none !important;
+      }
+      body.tn-print-blocked .print-block-notice {
+        display: block !important;
+      }
+      .editable-field,
+      .editable-field:hover,
+      .editable-field:focus,
+      .editable-field[data-required="true"],
+      .editable-field.tn-required-empty,
+      .editable-field.tn-required-filled,
+      .editable-field.tn-required-pulse,
+      td.tn-required-cell-empty,
+      td.tn-required-cell-filled {
         background: transparent !important;
+        box-shadow: none !important;
         outline: none !important;
+        animation: none !important;
+        min-width: 0 !important;
+        padding: 0 !important;
       }
       .tn-page {
         width: 100% !important;
@@ -559,13 +617,78 @@ export function generateTransportWaybillHtml(
       outline: none;
       min-height: 10px;
       cursor: text;
+      border-radius: 2px;
+      transition: background-color 0.12s ease, box-shadow 0.12s ease;
     }
-    .editable-field:hover {
-      background: #f0fdf4;
+    .editable-field:not([data-required="true"]):hover {
+      background: #f1f5f9;
+      box-shadow: inset 0 0 0 1px #cbd5e1;
     }
-    .editable-field:focus {
-      background: #fef08a;
+    .editable-field:not([data-required="true"]):focus {
+      background: #fef9c3;
       box-shadow: inset 0 0 0 1px #ca8a04;
+    }
+    .editable-field[data-required="true"] {
+      min-width: 110px;
+    }
+    span.editable-field[data-required="true"] {
+      display: inline-block;
+      min-width: 120px;
+      padding: 0 3px;
+    }
+    .editable-field[data-required="true"].tn-required-empty {
+      background: #fee2e2;
+      box-shadow: inset 0 0 0 1.5px #dc2626;
+    }
+    .editable-field[data-required="true"].tn-required-empty:hover {
+      background: #fecaca;
+    }
+    .editable-field[data-required="true"].tn-required-empty:focus {
+      background: #fef3c7;
+      box-shadow: inset 0 0 0 2px #d97706;
+    }
+    .editable-field[data-required="true"].tn-required-filled {
+      background: #ecfdf5;
+      box-shadow: inset 0 0 0 1px #16a34a;
+    }
+    .editable-field[data-required="true"].tn-required-filled:hover {
+      background: #d1fae5;
+    }
+    .editable-field[data-required="true"].tn-required-filled:focus {
+      background: #fef9c3;
+      box-shadow: inset 0 0 0 1.5px #ca8a04;
+    }
+    td.tn-required-cell-empty {
+      background: #fff1f2 !important;
+    }
+    td.tn-required-cell-filled {
+      background: #f0fdf4 !important;
+    }
+    @keyframes tnPulse {
+      0%, 100% { box-shadow: inset 0 0 0 1.5px #dc2626; }
+      50% { box-shadow: inset 0 0 0 3px #b91c1c, 0 0 0 2px rgba(220, 38, 38, 0.35); }
+    }
+    .tn-required-pulse {
+      animation: tnPulse 0.45s ease 3;
+    }
+    .btn-print-locked {
+      background: #64748b !important;
+    }
+    .btn-print-locked:hover {
+      background: #475569 !important;
+    }
+    .print-block-notice {
+      display: none;
+      max-width: 190mm;
+      margin: 24mm auto;
+      padding: 16px 20px;
+      border: 2px solid #dc2626;
+      border-radius: 8px;
+      font-family: Arial, sans-serif;
+      font-size: 12pt;
+      line-height: 1.4;
+      color: #7f1d1d;
+      background: #fef2f2;
     }
   </style>
 </head>
@@ -610,12 +733,17 @@ export function generateTransportWaybillHtml(
       <button class="btn btn-danger" onclick="clearAllFields()" title="Очистить все поля бланка">
         🧹 Очистить
       </button>
-      <button class="btn btn-primary" onclick="window.print()" title="Распечатать или сохранить в PDF">
+      <button type="button" id="requiredStatusBtn" class="btn btn-danger" style="padding: 5px 10px; font-size: 11px; white-space: nowrap;" onclick="focusFirstMissingRequired()" title="Перейти к первому незаполненному обязательному полю">
+        ⚠️ 0/${TN_REQUIRED_FIELDS.length}
+      </button>
+
+      <button id="printTnBtn" class="btn btn-primary" onclick="handlePrintClick()" title="Распечатать или сохранить в PDF">
         🖨️ Печать PDF
       </button>
     </div>
   </div>
-  <div id="toastBox" style="position: fixed; top: 12px; right: 16px; z-index: 99999; display: none;"></div>
+  <div id="printBlockNotice" class="print-block-notice"></div>
+  <div id="toastBox" style="position: fixed; top: 12px; right: 16px; z-index: 99999; display: none; max-width: 420px;"></div>
 
   <!-- Модальное окно управления шаблонами ТН (скрыто при печати) -->
   <div id="tnTemplateModalBackdrop" class="modal-backdrop-wrap" style="display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.75); backdrop-filter: blur(3px); z-index: 10000; align-items: center; justify-content: center; padding: 16px;">
@@ -755,10 +883,10 @@ export function generateTransportWaybillHtml(
             <!-- [Линия 6]: ПУСТАЯ СТРОКА РЕКВИЗИТОВ (над подстрочником реквизитов) -->
             <tr>
               <td class="header-data-cell" style="border: 1px solid #000; border-left: none;">
-                <div class="editable-field" contenteditable="true" data-field="shipperName">${initialValues.shipperName}</div>
+                <div class="editable-field" contenteditable="true" data-field="shipperName" data-required="true">${initialValues.shipperName}</div>
               </td>
               <td class="header-data-cell" style="border: 1px solid #000; border-right: none; text-align: center;">
-                <div class="editable-field" contenteditable="true" data-field="clientName">${initialValues.clientName}</div>
+                <div class="editable-field" contenteditable="true" data-field="clientName" data-required="true">${initialValues.clientName}</div>
               </td>
             </tr>
             <!-- [Линия 7]: Подстрочник реквизитов -->
@@ -799,7 +927,7 @@ export function generateTransportWaybillHtml(
       <!-- [Линия 10] -->
       <tr>
         <td colspan="2" class="input-cell-bold" style="text-align: center;">
-          <span class="editable-field" contenteditable="true" data-field="consigneeName">${initialValues.consigneeName}</span>
+          <span class="editable-field" contenteditable="true" data-field="consigneeName" data-required="true" style="width: 100%;">${initialValues.consigneeName}</span>
         </td>
       </tr>
       <!-- [Линия 11] -->
@@ -831,10 +959,10 @@ export function generateTransportWaybillHtml(
       <!-- [Линия 15] -->
       <tr>
         <td class="input-cell-bold">
-          <div class="editable-field" contenteditable="true" data-field="cargoName">${initialValues.cargoName}</div>
+          <div class="editable-field" contenteditable="true" data-field="cargoName" data-required="true">${initialValues.cargoName}</div>
         </td>
         <td class="input-cell-bold">
-          <div class="editable-field" contenteditable="true" data-field="cargoPlaces">${initialValues.cargoPlaces}</div>
+          <div class="editable-field" contenteditable="true" data-field="cargoPlaces" data-required="true">${initialValues.cargoPlaces}</div>
         </td>
       </tr>
       <!-- [Линия 16] -->
@@ -958,7 +1086,7 @@ export function generateTransportWaybillHtml(
           <div class="editable-field" contenteditable="true" data-field="carrierName">${initialValues.carrierName}</div>
         </td>
         <td style="text-align: center;" class="input-cell-bold">
-          <div class="editable-field" contenteditable="true" data-field="driverFio">${initialValues.driverFio}</div>
+          <div class="editable-field" contenteditable="true" data-field="driverFio" data-required="true">${initialValues.driverFio}</div>
         </td>
       </tr>
       <!-- [Линия 35] -->
@@ -979,10 +1107,10 @@ export function generateTransportWaybillHtml(
       <!-- [Линия 37] -->
       <tr>
         <td class="input-cell-bold">
-          <div class="editable-field" contenteditable="true" data-field="vehicleModel">${initialValues.vehicleModel}</div>
+          <div class="editable-field" contenteditable="true" data-field="vehicleModel" data-required="true">${initialValues.vehicleModel}</div>
         </td>
         <td style="text-align: center;" class="input-cell-bold">
-          <div class="editable-field" contenteditable="true" data-field="vehicleRegNumber">${initialValues.vehicleRegNumber}</div>
+          <div class="editable-field" contenteditable="true" data-field="vehicleRegNumber" data-required="true">${initialValues.vehicleRegNumber}</div>
         </td>
       </tr>
       <!-- [Линия 38] -->
@@ -1045,7 +1173,7 @@ export function generateTransportWaybillHtml(
       <!-- [Линия 47] -->
       <tr>
         <td colspan="2" class="input-cell-bold" style="text-align: center;">
-          <div class="editable-field" contenteditable="true" data-field="loadingAddress">${initialValues.loadingAddress}</div>
+          <div class="editable-field" contenteditable="true" data-field="loadingAddress" data-required="true">${initialValues.loadingAddress}</div>
         </td>
       </tr>
       <!-- [Линия 48] -->
@@ -1128,7 +1256,7 @@ export function generateTransportWaybillHtml(
         </td>
         <td class="input-sign">
           <div style="display: flex; justify-content: space-between; align-items: flex-end; padding: 0 4px;">
-            <span style="font-weight: bold;" class="editable-field" contenteditable="true" data-field="driverSignFio">${initialValues.driverSignFio}</span>
+            <span style="font-weight: bold;" class="editable-field" contenteditable="true" data-field="driverSignFio" data-required="true">${initialValues.driverSignFio}</span>
             <span>/ &nbsp;___________________</span>
           </div>
         </td>
@@ -1203,7 +1331,7 @@ export function generateTransportWaybillHtml(
       </tr>
       <tr>
         <td class="input-cell-bold" style="text-align: center;">
-          <div class="editable-field" contenteditable="true" data-field="unloadingAddress">${initialValues.unloadingAddress}</div>
+          <div class="editable-field" contenteditable="true" data-field="unloadingAddress" data-required="true">${initialValues.unloadingAddress}</div>
         </td>
         <td class="input-cell"><div class="editable-field" contenteditable="true" data-field="unloadingPlannedAt">${initialValues.unloadingPlannedAt}</div></td>
       </tr>
@@ -1252,7 +1380,7 @@ export function generateTransportWaybillHtml(
         </td>
         <td class="input-sign">
           <div style="display: flex; justify-content: space-between; align-items: flex-end; padding: 0 4px;">
-            <span style="font-weight: bold;" class="editable-field" contenteditable="true" data-field="driverUnloadSign">${initialValues.driverUnloadSign}</span>
+            <span style="font-weight: bold;" class="editable-field" contenteditable="true" data-field="driverUnloadSign" data-required="true">${initialValues.driverUnloadSign}</span>
             <span>/ &nbsp;___________________</span>
           </div>
         </td>
@@ -1300,7 +1428,7 @@ export function generateTransportWaybillHtml(
           <table style="width: 100%; border-collapse: collapse; border: none;">
             <tr>
               <td style="width: 25%; border: none; border-right: 1px solid #000; height: 12px; text-align: center; font-weight: bold; font-size: 7.5pt;">
-                <div class="editable-field" contenteditable="true" data-field="priceNoVat">${initialValues.priceNoVat}</div>
+                <div class="editable-field" contenteditable="true" data-field="priceNoVat" data-required="true">${initialValues.priceNoVat}</div>
               </td>
               <td style="width: 25%; border: none; border-right: 1px solid #000; height: 12px; text-align: center; font-size: 7.5pt;">
                 <div class="editable-field" contenteditable="true" data-field="vatRate">${initialValues.vatRate}</div>
@@ -1391,14 +1519,135 @@ export function generateTransportWaybillHtml(
 
   <script>
     const defaultData = ${defaultDataJson};
+    const requiredFields = ${JSON.stringify(TN_REQUIRED_FIELDS)};
     let tnTemplates = {};
+    let toastTimer = null;
 
-    function showToast(msg, isSuccess = true) {
+    function normalizeFieldText(val) {
+      return (val || '').replace(/[\\u00A0\\u200B\\s]+/g, ' ').trim();
+    }
+
+    function escapeHtmlText(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function showToast(msg, isSuccess = true, durationMs = 3000) {
       const box = document.getElementById('toastBox');
       if (!box) return;
+      if (toastTimer) clearTimeout(toastTimer);
       box.style.display = 'block';
-      box.innerHTML = '<div style=\"background: ' + (isSuccess ? '#059669' : '#dc2626') + '; color: #fff; padding: 7px 14px; border-radius: 8px; font-size: 12px; font-weight: bold; box-shadow: 0 4px 12px rgba(0,0,0,0.25);\">' + msg + '</div>';
-      setTimeout(() => { box.style.display = 'none'; }, 3000);
+      box.innerHTML = '<div style=\"background: ' + (isSuccess ? '#059669' : '#dc2626') + '; color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 12px; font-weight: bold; line-height: 1.35; box-shadow: 0 4px 12px rgba(0,0,0,0.25);\">' + escapeHtmlText(msg) + '</div>';
+      toastTimer = setTimeout(() => { box.style.display = 'none'; }, durationMs);
+    }
+
+    function getMissingRequiredFields() {
+      const missing = [];
+      requiredFields.forEach(item => {
+        const el = document.querySelector('.editable-field[data-field=\"' + item.field + '\"]');
+        const filled = el ? normalizeFieldText(el.innerText).length > 0 : false;
+        if (!filled) missing.push({ ...item, el });
+      });
+      return missing;
+    }
+
+    function updateRequiredValidation() {
+      const missingSet = new Set();
+      let filledCount = 0;
+
+      requiredFields.forEach(item => {
+        const el = document.querySelector('.editable-field[data-field=\"' + item.field + '\"]');
+        if (!el) return;
+        el.setAttribute('data-required', 'true');
+        el.setAttribute('title', 'Обязательное поле: ' + item.label);
+        const filled = normalizeFieldText(el.innerText).length > 0;
+        const cell = el.closest('td');
+
+        el.classList.toggle('tn-required-empty', !filled);
+        el.classList.toggle('tn-required-filled', filled);
+        if (cell) {
+          cell.classList.toggle('tn-required-cell-empty', !filled);
+          cell.classList.toggle('tn-required-cell-filled', filled);
+        }
+
+        if (filled) filledCount++;
+        else missingSet.add(item.label);
+      });
+
+      const isComplete = missingSet.size === 0;
+      document.body.classList.toggle('tn-print-blocked', !isComplete);
+
+      const statusBtn = document.getElementById('requiredStatusBtn');
+      if (statusBtn) {
+        statusBtn.className = 'btn ' + (isComplete ? 'btn-success' : 'btn-danger');
+        statusBtn.textContent = (isComplete ? '✓ ' : '⚠️ ') + filledCount + '/' + requiredFields.length;
+        statusBtn.title = isComplete
+          ? 'Все обязательные поля заполнены — документ готов к печати'
+          : 'Не заполнены: ' + Array.from(missingSet).join(', ');
+      }
+
+      const printBtn = document.getElementById('printTnBtn');
+      if (printBtn) {
+        printBtn.classList.toggle('btn-print-locked', !isComplete);
+        printBtn.textContent = isComplete ? '🖨️ Печать PDF' : '🔒 Печать PDF';
+        printBtn.title = isComplete
+          ? 'Распечатать или сохранить в PDF'
+          : 'Заполните обязательные поля перед печатью (' + missingSet.size + ')';
+      }
+
+      const notice = document.getElementById('printBlockNotice');
+      if (notice) {
+        if (isComplete) {
+          notice.innerHTML = '';
+        } else {
+          notice.innerHTML = '<strong>Печать транспортной накладной заблокирована.</strong><br>Заполните обязательные поля (' + missingSet.size + '):<br>• ' + Array.from(missingSet).map(escapeHtmlText).join('<br>• ');
+        }
+      }
+
+      return missingSet;
+    }
+
+    function focusFirstMissingRequired(notify = true) {
+      updateRequiredValidation();
+      const missing = getMissingRequiredFields();
+      if (missing.length === 0) {
+        if (notify) showToast('✅ Все обязательные поля заполнены. Можно печатать.');
+        return true;
+      }
+
+      missing.forEach(item => {
+        if (!item.el) return;
+        item.el.classList.remove('tn-required-pulse');
+        void item.el.offsetWidth;
+        item.el.classList.add('tn-required-pulse');
+      });
+
+      const first = missing[0].el;
+      if (first) {
+        first.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => first.focus(), 120);
+      }
+
+      if (notify) {
+        const preview = missing.slice(0, 6).map(m => m.label).join(', ');
+        const tail = missing.length > 6 ? ' и еще ' + (missing.length - 6) : '';
+        showToast('⛔ Нельзя печатать! Заполните (' + missing.length + '): ' + preview + tail, false, 6000);
+      }
+      return false;
+    }
+
+    function handlePrintClick() {
+      if (!focusFirstMissingRequired(false)) {
+        const missing = getMissingRequiredFields();
+        const preview = missing.slice(0, 6).map(m => m.label).join(', ');
+        const tail = missing.length > 6 ? ' и еще ' + (missing.length - 6) : '';
+        showToast('⛔ Печать заблокирована! Заполните (' + missing.length + '): ' + preview + tail, false, 6000);
+        return;
+      }
+      window.print();
     }
 
     function initTnTemplates() {
@@ -1607,6 +1856,7 @@ export function generateTransportWaybillHtml(
         }
       });
       renderTnTemplateSelector();
+      updateRequiredValidation();
       showToast('✅ Шаблон ТН \"' + name + '\" успешно применен!');
     }
 
@@ -1663,6 +1913,7 @@ export function generateTransportWaybillHtml(
       document.querySelectorAll('.editable-field').forEach(el => {
         el.innerHTML = '&nbsp;';
       });
+      updateRequiredValidation();
     }
 
     function resetDefaultData() {
@@ -1672,9 +1923,23 @@ export function generateTransportWaybillHtml(
           el.innerHTML = defaultData[field];
         }
       });
+      updateRequiredValidation();
       showToast('🔄 Исходные данные из заявки восстановлены');
     }
 
+    document.addEventListener('input', e => {
+      if (e.target && e.target.closest && e.target.closest('.editable-field')) {
+        updateRequiredValidation();
+      }
+    });
+    document.addEventListener('blur', e => {
+      if (e.target && e.target.closest && e.target.closest('.editable-field')) {
+        updateRequiredValidation();
+      }
+    }, true);
+    window.addEventListener('beforeprint', () => {
+      updateRequiredValidation();
+    });
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') closeTnTemplateModal();
     });
@@ -1683,6 +1948,7 @@ export function generateTransportWaybillHtml(
     });
 
     initTnTemplates();
+    updateRequiredValidation();
   </script>
 </body>
 </html>`;
