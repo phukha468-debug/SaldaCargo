@@ -4,7 +4,20 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { formatPhone } from '@saldacargo/shared';
 import { PhoneInput } from '@saldacargo/ui';
-import type { ExpeditorOrder, ExpeditorDocument } from '@/app/api/ati-expeditor/route';
+import type {
+  ExpeditorDocument,
+  ExpeditorLegalEntity,
+  ExpeditorOrder,
+  ExpeditorWallet,
+} from '@/app/api/ati-expeditor/route';
+import {
+  calculateExpeditorMargin,
+  calculateVatIncluded,
+  mapCounterpartyToCarrierFields,
+  mapCounterpartyToClientFields,
+  type ExpeditorCounterparty,
+} from '@/app/api/ati-expeditor/schemas';
+import { ExpeditorPostModal } from './expeditor-post-modal';
 import { ExpeditorPrintDocs } from './expeditor-print-docs';
 
 const EXPEDITOR_STAGES: Record<
@@ -84,18 +97,43 @@ export const ExpeditorBoard: React.FC = () => {
     type: 'order' | 'offer';
   } | null>(null);
   const [activeTab, setActiveTab] = useState<'all' | 'individual' | 'legal'>('all');
+  const [postedFilter, setPostedFilter] = useState<'all' | 'unposted' | 'posted'>('all');
   const [activeExpeditorStage, setActiveExpeditorStage] = useState<number>(1);
+  const [postingOrder, setPostingOrder] = useState<ExpeditorOrder | null>(null);
+  const [postError, setPostError] = useState<string | null>(null);
 
   // Режим редактирования карточки
   const [isEditingOrder, setIsEditingOrder] = useState(false);
   const [editForm, setEditForm] = useState<Partial<ExpeditorOrder>>({});
 
-  // Форма добавления новой заявки
-  const [newClientType, setNewClientType] = useState<'individual' | 'legal'>('individual');
+  // Форма добавления новой заявки (по умолчанию — B2B юрлицо, постоплата)
+  const [newClientType, setNewClientType] = useState<'individual' | 'legal'>('legal');
+  const [newPaymentScheme, setNewPaymentScheme] = useState<
+    'two_stage' | 'full_prepay' | 'full_postpay'
+  >('full_postpay');
+  const [newLegalEntityId, setNewLegalEntityId] = useState<string>('');
+  const [newVatRate, setNewVatRate] = useState<'none' | '5' | '7' | '20'>('none');
+  const [newContractNumber, setNewContractNumber] = useState('');
+  const [newContractDate, setNewContractDate] = useState('');
+  const [newCargoWeightKg, setNewCargoWeightKg] = useState('');
+  const [newCargoVolumeM3, setNewCargoVolumeM3] = useState('');
+  const [newCargoPlaces, setNewCargoPlaces] = useState('');
+  const [newCarrierPaymentMethod, setNewCarrierPaymentMethod] = useState<
+    'bank_transfer' | 'card_sbp' | 'cash'
+  >('bank_transfer');
+  const [newPassengerInCabinDefault] = useState(false);
   const [newOrderNumber, setNewOrderNumber] = useState(
     `№ ${new Date().getDate()}.${new Date().getMonth() + 1} от ${new Date().toLocaleDateString('ru-RU')}`,
   );
+  const [newClientId, setNewClientId] = useState<string | null>(null);
+  const [newClientSearch, setNewClientSearch] = useState('');
   const [newClientName, setNewClientName] = useState('');
+  const [newClientInn, setNewClientInn] = useState('');
+  const [newClientKpp, setNewClientKpp] = useState('');
+  const [newClientOgrn, setNewClientOgrn] = useState('');
+  const [newClientLegalAddress, setNewClientLegalAddress] = useState('');
+  const [newClientContact, setNewClientContact] = useState('');
+  const [newClientEmail, setNewClientEmail] = useState('');
   const [newClientPhone, setNewClientPhone] = useState('');
   const [newClientPassportSeries, setNewClientPassportSeries] = useState('');
   const [newClientPassportNumber, setNewClientPassportNumber] = useState('');
@@ -103,11 +141,21 @@ export const ExpeditorBoard: React.FC = () => {
   const [newClientPassportIssuedDate, setNewClientPassportIssuedDate] = useState('');
   const [newClientPassportCode, setNewClientPassportCode] = useState('');
   const [newClientRegAddress, setNewClientRegAddress] = useState('');
-  const [newPassengerInCabin, setNewPassengerInCabin] = useState(true);
+  const [newPassengerInCabin, setNewPassengerInCabin] = useState(newPassengerInCabinDefault);
 
+  const [newCarrierId, setNewCarrierId] = useState<string | null>(null);
+  const [newCarrierSearch, setNewCarrierSearch] = useState('');
   const [newCarrierName, setNewCarrierName] = useState('');
   const [newCarrierInn, setNewCarrierInn] = useState('');
+  const [newCarrierOgrnip, setNewCarrierOgrnip] = useState('');
+  const [newCarrierRegAddress, setNewCarrierRegAddress] = useState('');
+  const [newCarrierContact, setNewCarrierContact] = useState('');
+  const [newCarrierEmail, setNewCarrierEmail] = useState('');
   const [newCarrierPhone, setNewCarrierPhone] = useState('');
+  const [newCarrierBank, setNewCarrierBank] = useState('');
+  const [newCarrierAccount, setNewCarrierAccount] = useState('');
+  const [newCarrierBik, setNewCarrierBik] = useState('');
+  const [newCarrierCorrAccount, setNewCarrierCorrAccount] = useState('');
   const [newCarrierVehicle, setNewCarrierVehicle] = useState('');
   const [newCarrierRegNumber, setNewCarrierRegNumber] = useState('');
   const [newCarrierDriverName, setNewCarrierDriverName] = useState('');
@@ -115,19 +163,23 @@ export const ExpeditorBoard: React.FC = () => {
   const [newPickup, setNewPickup] = useState('');
   const [newDelivery, setNewDelivery] = useState('');
   const [newPickupDateTime, setNewPickupDateTime] = useState('');
-  const [newCargo, setNewCargo] = useState('Личные (домашние) вещи, бытовой инвентарь');
+  const [newCargo, setNewCargo] = useState('');
 
-  const [newTotalClientPrice, setNewTotalClientPrice] = useState('100000');
-  const [newCarrierFreightPrice, setNewCarrierFreightPrice] = useState('70000');
-  const [newDepositAmount, setNewDepositAmount] = useState('5000');
-  const [newDepositPaid, setNewDepositPaid] = useState(true);
-  const [newStage1Amount, setNewStage1Amount] = useState('20000');
-  const [newStage2Amount, setNewStage2Amount] = useState('50000');
+  const [newTotalClientPrice, setNewTotalClientPrice] = useState('');
+  const [newCarrierFreightPrice, setNewCarrierFreightPrice] = useState('');
+  const [newDepositAmount, setNewDepositAmount] = useState('');
+  const [newDepositPaid, setNewDepositPaid] = useState(false);
+  const [newStage1Amount, setNewStage1Amount] = useState('');
+  const [newStage2Amount, setNewStage2Amount] = useState('');
+  const [createError, setCreateError] = useState<string | null>(null);
 
   // Загрузка заявок
   const { data, isLoading } = useQuery<{
     success: boolean;
     orders: ExpeditorOrder[];
+    counterparties?: ExpeditorCounterparty[];
+    legal_entities?: ExpeditorLegalEntity[];
+    wallets?: ExpeditorWallet[];
     storage_stats?: {
       total_orders: number;
       max_orders: number;
@@ -189,8 +241,9 @@ export const ExpeditorBoard: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(fields),
       });
-      if (!res.ok) throw new Error('Ошибка обновления');
-      return res.json();
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.error || 'Ошибка обновления');
+      return json;
     },
     onSuccess: (updatedData) => {
       queryClient.invalidateQueries({ queryKey: ['ati-expeditor-orders'] });
@@ -242,19 +295,176 @@ export const ExpeditorBoard: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      if (!res.ok) throw new Error('Ошибка создания');
-      return res.json();
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.error || 'Ошибка создания заявки');
+      return json;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['ati-expeditor-orders'] });
+      setCreateError(null);
       setIsNewModalOpen(false);
+    },
+    onError: (err: Error) => {
+      setCreateError(err.message);
+    },
+  });
+
+  // Проводка рейса по финансовой базе (дебиторка / приход + расход перевозчику)
+  const postToLedgerMutation = useMutation({
+    mutationFn: async ({
+      id,
+      payload,
+    }: {
+      id: string;
+      payload: {
+        operation_date: string;
+        client_mode: 'receivable' | 'paid';
+        client_wallet_id: string | null;
+        carrier_mode: 'paid' | 'payable' | 'skip';
+        carrier_wallet_id: string | null;
+        notes: string;
+      };
+    }) => {
+      const res = await fetch(`/api/ati-expeditor/${id}/post-to-ledger`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.error || 'Ошибка проводки по базе');
+      return json;
+    },
+    onSuccess: (resData) => {
+      queryClient.invalidateQueries({ queryKey: ['ati-expeditor-orders'] });
+      if (selectedOrder && resData?.order?.id === selectedOrder.id) {
+        setSelectedOrder(resData.order);
+      }
+      setPostError(null);
+      setPostingOrder(null);
+    },
+    onError: (err: Error) => {
+      setPostError(err.message);
+    },
+  });
+
+  // Отмена проводки по базе
+  const unpostMutation = useMutation({
+    mutationFn: async ({ id, reason }: { id: string; reason?: string }) => {
+      const res = await fetch(`/api/ati-expeditor/${id}/unpost`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.error || 'Ошибка отмены проводки');
+      return json;
+    },
+    onSuccess: (resData) => {
+      queryClient.invalidateQueries({ queryKey: ['ati-expeditor-orders'] });
+      if (selectedOrder && resData?.order?.id === selectedOrder.id) {
+        setSelectedOrder(resData.order);
+      }
+    },
+    onError: (err: Error) => {
+      alert(err.message);
     },
   });
 
   const orders = data?.orders || [];
+  const counterparties = data?.counterparties || [];
+  const legalEntities = data?.legal_entities || [];
+  const wallets = data?.wallets || [];
+
+  const filterCounterparties = (query: string, preferSuppliers = false) => {
+    const q = query.trim().toLowerCase();
+    const list = q
+      ? counterparties.filter(
+          (cp) =>
+            cp.name.toLowerCase().includes(q) ||
+            (cp.inn || '').toLowerCase().includes(q) ||
+            (cp.phone || '').toLowerCase().includes(q),
+        )
+      : counterparties;
+    if (!preferSuppliers) return list;
+    return [...list].sort((a, b) => {
+      const aSup = a.type === 'supplier' ? 0 : 1;
+      const bSup = b.type === 'supplier' ? 0 : 1;
+      if (aSup !== bSup) return aSup - bSup;
+      return a.name.localeCompare(b.name, 'ru');
+    });
+  };
+
+  const applyClientTypeChange = (nextType: 'individual' | 'legal') => {
+    setNewClientType(nextType);
+    if (nextType === 'legal') {
+      setNewPaymentScheme('full_postpay');
+      setNewPassengerInCabin(false);
+      setNewDepositPaid(false);
+      setNewDepositAmount('');
+      setNewStage1Amount('');
+      setNewStage2Amount('');
+      if (newCargo === 'Личные (домашние) вещи, бытовой инвентарь') {
+        setNewCargo('');
+      }
+    } else {
+      setNewPaymentScheme('two_stage');
+      if (!newCargo) {
+        setNewCargo('Личные (домашние) вещи, бытовой инвентарь');
+      }
+    }
+  };
+
+  const handleSelectClientFromCrm = (cpId: string) => {
+    if (!cpId) {
+      setNewClientId(null);
+      return;
+    }
+    const cp = counterparties.find((c) => c.id === cpId);
+    if (!cp) return;
+    const mapped = mapCounterpartyToClientFields(cp);
+    setNewClientId(mapped.client_id);
+    setNewClientName(mapped.client_name);
+    setNewClientInn(mapped.client_inn);
+    setNewClientKpp(mapped.client_kpp);
+    setNewClientOgrn(mapped.client_ogrn);
+    setNewClientLegalAddress(mapped.client_legal_address);
+    setNewClientContact(mapped.client_contact);
+    setNewClientPhone(mapped.client_phone);
+    setNewClientEmail(mapped.client_email);
+    if (cp.is_legal_entity || cp.inn) {
+      applyClientTypeChange('legal');
+    }
+  };
+
+  const handleSelectCarrierFromCrm = (cpId: string) => {
+    if (!cpId) {
+      setNewCarrierId(null);
+      return;
+    }
+    const cp = counterparties.find((c) => c.id === cpId);
+    if (!cp) return;
+    const mapped = mapCounterpartyToCarrierFields(cp);
+    setNewCarrierId(mapped.carrier_id);
+    setNewCarrierName(mapped.carrier_name);
+    setNewCarrierInn(mapped.carrier_inn);
+    setNewCarrierOgrnip(mapped.carrier_ogrnip);
+    setNewCarrierRegAddress(mapped.carrier_reg_address);
+    setNewCarrierContact(mapped.carrier_contact);
+    setNewCarrierPhone(mapped.carrier_phone);
+    setNewCarrierEmail(mapped.carrier_email);
+    setNewCarrierBank(mapped.carrier_bank);
+    setNewCarrierAccount(mapped.carrier_account);
+    setNewCarrierBik(mapped.carrier_bik);
+    setNewCarrierCorrAccount(mapped.carrier_corr_account);
+  };
+
+  const filteredClientsForPicker = filterCounterparties(newClientSearch, false);
+  const filteredCarriersForPicker = filterCounterparties(newCarrierSearch, true);
   const filteredOrders = orders.filter((o) => {
-    if (activeTab === 'all') return true;
-    return o.client_type === activeTab;
+    if (activeTab !== 'all' && o.client_type !== activeTab) return false;
+    if (postedFilter === 'posted' && !o.posted_at) return false;
+    if (postedFilter === 'unposted' && Boolean(o.posted_at)) return false;
+    return true;
   });
 
   // Сводные финпоказатели
@@ -278,35 +488,61 @@ export const ExpeditorBoard: React.FC = () => {
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setCreateError(null);
 
-    // Автоматически формируем полную строку паспорта, если заполнены отдельные поля
+    // Автоматически формируем полную строку паспорта для физлица
     let fullPassport = '';
-    if (newClientPassportSeries && newClientPassportNumber) {
+    if (newClientType === 'individual' && newClientPassportSeries && newClientPassportNumber) {
       fullPassport = `Паспорт РФ: серия ${newClientPassportSeries} № ${newClientPassportNumber}, выдан ${newClientPassportIssuedBy} ${newClientPassportIssuedDate}, код подр. ${newClientPassportCode}. Зарег.: ${newClientRegAddress}`;
     }
 
     createOrderMutation.mutate({
+      idempotency_key: crypto.randomUUID(),
+      legal_entity_id: newLegalEntityId || legalEntities[0]?.id || null,
       order_number: newOrderNumber,
       client_type: newClientType,
-      client_name:
-        newClientName ||
-        (newClientType === 'individual' ? 'Вельбой Василий Михайлович' : 'ООО Заказчик'),
+      client_id: newClientId || null,
+      contract_number: newContractNumber.trim(),
+      contract_date: newContractDate || null,
+      vat_rate: newVatRate,
+      vat_amount: calculateVatIncluded(newTotalClientPrice, newVatRate),
+      cargo_weight_kg: newCargoWeightKg ? Number(newCargoWeightKg) : null,
+      cargo_volume_m3: newCargoVolumeM3 ? Number(newCargoVolumeM3) : null,
+      cargo_places: newCargoPlaces ? Number(newCargoPlaces) : null,
+      carrier_payment_method: newCarrierPaymentMethod,
+      client_name: newClientName.trim() || 'Заказчик',
+      client_inn: newClientInn.trim(),
+      client_kpp: newClientKpp.trim(),
+      client_ogrn: newClientOgrn.trim(),
+      client_legal_address: newClientLegalAddress.trim(),
+      client_contact: newClientContact.trim(),
+      client_email: newClientEmail.trim(),
       client_phone: newClientPhone,
       client_passport: fullPassport,
-      client_passport_series: newClientPassportSeries,
-      client_passport_number: newClientPassportNumber,
-      client_passport_issued_by: newClientPassportIssuedBy,
-      client_passport_issued_date: newClientPassportIssuedDate,
-      client_passport_code: newClientPassportCode,
-      client_reg_address: newClientRegAddress,
-      passenger_in_cabin: newPassengerInCabin,
+      client_passport_series: newClientType === 'individual' ? newClientPassportSeries : '',
+      client_passport_number: newClientType === 'individual' ? newClientPassportNumber : '',
+      client_passport_issued_by: newClientType === 'individual' ? newClientPassportIssuedBy : '',
+      client_passport_issued_date:
+        newClientType === 'individual' ? newClientPassportIssuedDate : '',
+      client_passport_code: newClientType === 'individual' ? newClientPassportCode : '',
+      client_reg_address: newClientType === 'individual' ? newClientRegAddress : '',
+      passenger_in_cabin: newClientType === 'individual' ? newPassengerInCabin : false,
 
-      carrier_name: newCarrierName || 'ИП Перевозчик',
-      carrier_inn: newCarrierInn,
+      carrier_id: newCarrierId || null,
+      carrier_name: newCarrierName.trim(),
+      carrier_inn: newCarrierInn.trim(),
+      carrier_ogrnip: newCarrierOgrnip.trim(),
+      carrier_reg_address: newCarrierRegAddress.trim(),
+      carrier_contact: newCarrierContact.trim(),
+      carrier_email: newCarrierEmail.trim(),
       carrier_phone: newCarrierPhone,
-      carrier_vehicle: newCarrierVehicle,
-      carrier_reg_number: newCarrierRegNumber,
-      carrier_driver_name: newCarrierDriverName,
+      carrier_bank: newCarrierBank.trim(),
+      carrier_account: newCarrierAccount.trim(),
+      carrier_bik: newCarrierBik.trim(),
+      carrier_corr_account: newCarrierCorrAccount.trim(),
+      carrier_vehicle: newCarrierVehicle.trim(),
+      carrier_reg_number: newCarrierRegNumber.trim(),
+      carrier_driver_name: newCarrierDriverName.trim(),
 
       pickup_address: newPickup,
       delivery_address: newDelivery,
@@ -315,11 +551,11 @@ export const ExpeditorBoard: React.FC = () => {
 
       total_client_price: Number(newTotalClientPrice) || 0,
       carrier_freight_price: Number(newCarrierFreightPrice) || 0,
-      deposit_amount: Number(newDepositAmount) || 0,
-      deposit_paid: newDepositPaid,
-      payment_scheme: 'two_stage',
-      stage1_amount: Number(newStage1Amount) || 0,
-      stage2_amount: Number(newStage2Amount) || 0,
+      payment_scheme: newPaymentScheme,
+      deposit_amount: newPaymentScheme === 'two_stage' ? Number(newDepositAmount) || 0 : 0,
+      deposit_paid: newPaymentScheme === 'two_stage' ? newDepositPaid : false,
+      stage1_amount: newPaymentScheme === 'two_stage' ? Number(newStage1Amount) || 0 : 0,
+      stage2_amount: newPaymentScheme === 'two_stage' ? Number(newStage2Amount) || 0 : 0,
     });
   };
 
@@ -461,9 +697,39 @@ export const ExpeditorBoard: React.FC = () => {
           </button>
         </div>
 
-        <div className="text-xs text-slate-500 italic">
-          💡 Нажмите на карточку, чтобы открыть папку документов и распечатать Договор-Заявку /
-          Оферту
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center bg-slate-200/80 rounded-xl p-1 text-xs font-bold border border-slate-300/80">
+            <button
+              onClick={() => setPostedFilter('all')}
+              className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                postedFilter === 'all'
+                  ? 'bg-white text-slate-900 shadow-xs font-black'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Все
+            </button>
+            <button
+              onClick={() => setPostedFilter('unposted')}
+              className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                postedFilter === 'unposted'
+                  ? 'bg-white text-amber-800 shadow-xs font-black'
+                  : 'text-amber-700 hover:text-amber-900'
+              }`}
+            >
+              Не проведено ({orders.filter((o) => !o.posted_at).length})
+            </button>
+            <button
+              onClick={() => setPostedFilter('posted')}
+              className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                postedFilter === 'posted'
+                  ? 'bg-white text-emerald-800 shadow-xs font-black'
+                  : 'text-emerald-700 hover:text-emerald-900'
+              }`}
+            >
+              В базе ({orders.filter((o) => Boolean(o.posted_at)).length})
+            </button>
+          </div>
         </div>
       </div>
 
@@ -614,6 +880,29 @@ export const ExpeditorBoard: React.FC = () => {
                             📁 {order.documents?.length || 0}
                           </span>
 
+                          {/* Статус проводки в базу */}
+                          {order.posted_at ? (
+                            <span
+                              className="text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 shrink-0"
+                              title={`Проведено: ${new Date(order.posted_at).toLocaleString('ru-RU')}`}
+                            >
+                              ✓ В базе
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPostError(null);
+                                setPostingOrder(order);
+                              }}
+                              className="text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 shrink-0 cursor-pointer"
+                              title="Провести счёт и оплату перевозчику по базе"
+                            >
+                              📒 Провести
+                            </button>
+                          )}
+
                           {/* Финансы + маржа */}
                           <div className="text-right shrink-0 min-w-[140px] flex items-center justify-end gap-2 tabular-nums">
                             <span className="text-[12.5px] font-extrabold text-slate-900">
@@ -708,8 +997,42 @@ export const ExpeditorBoard: React.FC = () => {
                 </div>
               </div>
 
-              {/* Быстрая печать и редактирование */}
+              {/* Быстрая проводка, печать и редактирование */}
               <div className="flex items-center gap-2">
+                {selectedOrder.posted_at ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        confirm(
+                          'Отменить проводку этого рейса по базе? Созданные транзакции будут помечены отменёнными, неоплаченная дебиторка удалится.',
+                        )
+                      ) {
+                        unpostMutation.mutate({
+                          id: selectedOrder.id,
+                          reason: 'Отмена проводки из карточки рейса',
+                        });
+                      }
+                    }}
+                    disabled={unpostMutation.isPending}
+                    className="px-3 py-1.5 bg-emerald-600/30 hover:bg-rose-600 text-emerald-100 hover:text-white border border-emerald-400/50 text-xs font-bold rounded-xl cursor-pointer transition"
+                    title={`Проведено ${new Date(selectedOrder.posted_at).toLocaleString('ru-RU')}. Нажмите для отмены.`}
+                  >
+                    {unpostMutation.isPending ? '...' : '✓ В базе (отменить)'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPostError(null);
+                      setPostingOrder(selectedOrder);
+                    }}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black rounded-xl cursor-pointer shadow flex items-center gap-1 transition"
+                    title="Провести счёт заказчику и оплату перевозчику по финансовой базе"
+                  >
+                    <span>📒 Провести по базе</span>
+                  </button>
+                )}
                 <button
                   onClick={() => {
                     if (isEditingOrder) {
@@ -820,6 +1143,117 @@ export const ExpeditorBoard: React.FC = () => {
                         />
                       </div>
                     </div>
+
+                    {/* Поля юрлица */}
+                    {editForm.client_type === 'legal' && (
+                      <div className="space-y-2 pt-2 border-t border-slate-100">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-black uppercase text-slate-500">
+                            Реквизиты юридического лица:
+                          </span>
+                          <select
+                            value={editForm.client_id || ''}
+                            onChange={(e) => {
+                              const cp = counterparties.find((c) => c.id === e.target.value);
+                              if (!cp) return;
+                              setEditForm({
+                                ...editForm,
+                                ...mapCounterpartyToClientFields(cp),
+                              });
+                            }}
+                            className="p-1 rounded border border-slate-300 text-[11px] font-bold text-slate-800 max-w-xs"
+                          >
+                            <option value="">Подставить из CRM...</option>
+                            {counterparties.map((cp) => (
+                              <option key={cp.id} value={cp.id}>
+                                {cp.name}
+                                {cp.inn ? ` (ИНН ${cp.inn})` : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                          <div>
+                            <label className="text-[10.5px] font-bold text-slate-700">ИНН:</label>
+                            <input
+                              type="text"
+                              value={editForm.client_inn || ''}
+                              onChange={(e) =>
+                                setEditForm({ ...editForm, client_inn: e.target.value })
+                              }
+                              className="w-full p-1.5 rounded-lg border border-slate-300 mt-0.5 font-mono"
+                              placeholder="6600000000"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10.5px] font-bold text-slate-700">КПП:</label>
+                            <input
+                              type="text"
+                              value={editForm.client_kpp || ''}
+                              onChange={(e) =>
+                                setEditForm({ ...editForm, client_kpp: e.target.value })
+                              }
+                              className="w-full p-1.5 rounded-lg border border-slate-300 mt-0.5 font-mono"
+                              placeholder="660001001"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10.5px] font-bold text-slate-700">
+                              ОГРН / ОГРНИП:
+                            </label>
+                            <input
+                              type="text"
+                              value={editForm.client_ogrn || ''}
+                              onChange={(e) =>
+                                setEditForm({ ...editForm, client_ogrn: e.target.value })
+                              }
+                              className="w-full p-1.5 rounded-lg border border-slate-300 mt-0.5 font-mono"
+                              placeholder="1026600000000"
+                            />
+                          </div>
+                          <div className="md:col-span-2">
+                            <label className="text-[10.5px] font-bold text-slate-700">
+                              Юридический адрес:
+                            </label>
+                            <input
+                              type="text"
+                              value={editForm.client_legal_address || ''}
+                              onChange={(e) =>
+                                setEditForm({ ...editForm, client_legal_address: e.target.value })
+                              }
+                              className="w-full p-1.5 rounded-lg border border-slate-300 mt-0.5"
+                              placeholder="620000, Свердловская обл., ..."
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10.5px] font-bold text-slate-700">Email:</label>
+                            <input
+                              type="email"
+                              value={editForm.client_email || ''}
+                              onChange={(e) =>
+                                setEditForm({ ...editForm, client_email: e.target.value })
+                              }
+                              className="w-full p-1.5 rounded-lg border border-slate-300 mt-0.5"
+                              placeholder="info@company.ru"
+                            />
+                          </div>
+                          <div className="md:col-span-3">
+                            <label className="text-[10.5px] font-bold text-slate-700">
+                              Контактное лицо:
+                            </label>
+                            <input
+                              type="text"
+                              value={editForm.client_contact || ''}
+                              onChange={(e) =>
+                                setEditForm({ ...editForm, client_contact: e.target.value })
+                              }
+                              className="w-full p-1.5 rounded-lg border border-slate-300 mt-0.5"
+                              placeholder="Менеджер / представитель заказчика"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Поля паспорта физлица */}
                     {editForm.client_type === 'individual' && (
@@ -938,8 +1372,27 @@ export const ExpeditorBoard: React.FC = () => {
 
                   {/* 2. Блок Финансов и Ставок */}
                   <div className="space-y-3 bg-white p-3.5 rounded-xl border border-amber-200">
-                    <div className="font-black text-slate-900 uppercase text-[11px]">
-                      2. Финансы, Ставки и Порядок оплат
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="font-black text-slate-900 uppercase text-[11px]">
+                        2. Финансы, Ставки и Порядок оплат
+                      </div>
+                      <select
+                        value={editForm.payment_scheme || 'two_stage'}
+                        onChange={(e) =>
+                          setEditForm({
+                            ...editForm,
+                            payment_scheme: e.target.value as
+                              | 'two_stage'
+                              | 'full_prepay'
+                              | 'full_postpay',
+                          })
+                        }
+                        className="p-1 rounded border border-slate-300 text-[11px] font-bold text-slate-900"
+                      >
+                        <option value="full_postpay">🏦 Постоплата (безнал)</option>
+                        <option value="full_prepay">💳 Предоплата 100%</option>
+                        <option value="two_stage">💵 2 этапа + задаток</option>
+                      </select>
                     </div>
 
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -955,7 +1408,7 @@ export const ExpeditorBoard: React.FC = () => {
                             })
                           }
                           className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono font-bold text-emerald-900"
-                          placeholder="100000"
+                          placeholder="30000"
                         />
                       </div>
 
@@ -971,109 +1424,253 @@ export const ExpeditorBoard: React.FC = () => {
                             })
                           }
                           className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono font-bold text-slate-900"
-                          placeholder="70000"
+                          placeholder="27000"
                         />
                       </div>
 
-                      <div>
-                        <label className="font-bold text-slate-700">Задаток клиента (₽):</label>
-                        <input
-                          type="number"
-                          value={editForm.deposit_amount ?? 0}
-                          onChange={(e) =>
-                            setEditForm({
-                              ...editForm,
-                              deposit_amount: Number(e.target.value) || 0,
-                            })
-                          }
-                          className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono font-bold text-indigo-900"
-                          placeholder="5000"
-                        />
+                      <div className="col-span-2 flex items-end">
+                        <div className="w-full p-2 rounded-lg bg-emerald-50 border border-emerald-200 font-mono font-black text-emerald-900 text-xs">
+                          Маржа экспедитора: +
+                          {calculateExpeditorMargin(
+                            editForm.total_client_price,
+                            editForm.carrier_freight_price,
+                          ).toLocaleString('ru-RU')}{' '}
+                          ₽
+                        </div>
                       </div>
 
-                      <div className="flex flex-col justify-end">
-                        <label className="flex items-center gap-2 p-2 bg-emerald-50 rounded-lg border border-emerald-300 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(editForm.deposit_paid)}
-                            onChange={(e) =>
-                              setEditForm({ ...editForm, deposit_paid: e.target.checked })
-                            }
-                            className="w-4 h-4 rounded text-emerald-600"
-                          />
-                          <span className="font-bold text-emerald-950 text-[11px]">
-                            Задаток получен
-                          </span>
+                      {(editForm.payment_scheme || 'two_stage') === 'two_stage' && (
+                        <>
+                          <div>
+                            <label className="font-bold text-slate-700">Задаток клиента (₽):</label>
+                            <input
+                              type="number"
+                              value={editForm.deposit_amount ?? 0}
+                              onChange={(e) =>
+                                setEditForm({
+                                  ...editForm,
+                                  deposit_amount: Number(e.target.value) || 0,
+                                })
+                              }
+                              className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono font-bold text-indigo-900"
+                              placeholder="5000"
+                            />
+                          </div>
+
+                          <div className="flex flex-col justify-end">
+                            <label className="flex items-center gap-2 p-2 bg-emerald-50 rounded-lg border border-emerald-300 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(editForm.deposit_paid)}
+                                onChange={(e) =>
+                                  setEditForm({ ...editForm, deposit_paid: e.target.checked })
+                                }
+                                className="w-4 h-4 rounded text-emerald-600"
+                              />
+                              <span className="font-bold text-emerald-950 text-[11px]">
+                                Задаток получен
+                              </span>
+                            </label>
+                          </div>
+
+                          <div>
+                            <label className="font-bold text-slate-700">
+                              1 этап (на погрузке):
+                            </label>
+                            <input
+                              type="number"
+                              value={editForm.stage1_amount ?? 0}
+                              onChange={(e) =>
+                                setEditForm({
+                                  ...editForm,
+                                  stage1_amount: Number(e.target.value) || 0,
+                                })
+                              }
+                              className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono"
+                              placeholder="20000"
+                            />
+                          </div>
+
+                          <div className="flex flex-col justify-end">
+                            <label className="flex items-center gap-2 p-2 bg-slate-50 rounded-lg border border-slate-300 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(editForm.stage1_paid)}
+                                onChange={(e) =>
+                                  setEditForm({ ...editForm, stage1_paid: e.target.checked })
+                                }
+                                className="w-4 h-4 rounded text-indigo-600"
+                              />
+                              <span className="font-bold text-slate-800 text-[11px]">
+                                Аванс погрузки выплачен
+                              </span>
+                            </label>
+                          </div>
+
+                          <div>
+                            <label className="font-bold text-slate-700">
+                              2 этап (на выгрузке):
+                            </label>
+                            <input
+                              type="number"
+                              value={editForm.stage2_amount ?? 0}
+                              onChange={(e) =>
+                                setEditForm({
+                                  ...editForm,
+                                  stage2_amount: Number(e.target.value) || 0,
+                                })
+                              }
+                              className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono"
+                              placeholder="50000"
+                            />
+                          </div>
+
+                          <div className="flex flex-col justify-end">
+                            <label className="flex items-center gap-2 p-2 bg-slate-50 rounded-lg border border-slate-300 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(editForm.stage2_paid)}
+                                onChange={(e) =>
+                                  setEditForm({ ...editForm, stage2_paid: e.target.checked })
+                                }
+                                className="w-4 h-4 rounded text-indigo-600"
+                              />
+                              <span className="font-bold text-slate-800 text-[11px]">
+                                Расчет на выгрузке получен
+                              </span>
+                            </label>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 3. Блок Перевозчика */}
+                  <div className="space-y-3 bg-white p-3.5 rounded-xl border border-amber-200">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="font-black text-slate-900 uppercase text-[11px]">
+                        3. Привлечённый перевозчик
+                      </span>
+                      <select
+                        value={editForm.carrier_id || ''}
+                        onChange={(e) => {
+                          const cp = counterparties.find((c) => c.id === e.target.value);
+                          if (!cp) return;
+                          setEditForm({
+                            ...editForm,
+                            ...mapCounterpartyToCarrierFields(cp),
+                          });
+                        }}
+                        className="p-1 rounded border border-slate-300 text-[11px] font-bold text-slate-800 max-w-xs"
+                      >
+                        <option value="">Подставить из CRM...</option>
+                        {filterCounterparties('', true).map((cp) => (
+                          <option key={cp.id} value={cp.id}>
+                            {cp.type === 'supplier' ? '🚚 ' : ''}
+                            {cp.name}
+                            {cp.inn ? ` (ИНН ${cp.inn})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                      <div className="md:col-span-2">
+                        <label className="text-[10.5px] font-bold text-slate-700">
+                          ИП / Организация:
                         </label>
-                      </div>
-
-                      <div>
-                        <label className="font-bold text-slate-700">1 этап (на погрузке):</label>
                         <input
-                          type="number"
-                          value={editForm.stage1_amount ?? 0}
+                          type="text"
+                          value={editForm.carrier_name || ''}
                           onChange={(e) =>
-                            setEditForm({
-                              ...editForm,
-                              stage1_amount: Number(e.target.value) || 0,
-                            })
+                            setEditForm({ ...editForm, carrier_name: e.target.value })
                           }
-                          className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono"
-                          placeholder="20000"
+                          className="w-full p-1.5 rounded-lg border border-slate-300 mt-0.5 font-bold"
                         />
                       </div>
-
-                      <div className="flex flex-col justify-end">
-                        <label className="flex items-center gap-2 p-2 bg-slate-50 rounded-lg border border-slate-300 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(editForm.stage1_paid)}
-                            onChange={(e) =>
-                              setEditForm({ ...editForm, stage1_paid: e.target.checked })
-                            }
-                            className="w-4 h-4 rounded text-indigo-600"
-                          />
-                          <span className="font-bold text-slate-800 text-[11px]">
-                            Аванс погрузки выплачен
-                          </span>
-                        </label>
-                      </div>
-
                       <div>
-                        <label className="font-bold text-slate-700">2 этап (на выгрузке):</label>
+                        <label className="text-[10.5px] font-bold text-slate-700">ИНН:</label>
                         <input
-                          type="number"
-                          value={editForm.stage2_amount ?? 0}
+                          type="text"
+                          value={editForm.carrier_inn || ''}
                           onChange={(e) =>
-                            setEditForm({
-                              ...editForm,
-                              stage2_amount: Number(e.target.value) || 0,
-                            })
+                            setEditForm({ ...editForm, carrier_inn: e.target.value })
                           }
-                          className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono"
-                          placeholder="50000"
+                          className="w-full p-1.5 rounded-lg border border-slate-300 mt-0.5 font-mono"
                         />
                       </div>
-
-                      <div className="flex flex-col justify-end">
-                        <label className="flex items-center gap-2 p-2 bg-slate-50 rounded-lg border border-slate-300 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(editForm.stage2_paid)}
-                            onChange={(e) =>
-                              setEditForm({ ...editForm, stage2_paid: e.target.checked })
-                            }
-                            className="w-4 h-4 rounded text-indigo-600"
-                          />
-                          <span className="font-bold text-slate-800 text-[11px]">
-                            Расчет на выгрузке получен
-                          </span>
+                      <div>
+                        <label className="text-[10.5px] font-bold text-slate-700">Водитель:</label>
+                        <input
+                          type="text"
+                          value={editForm.carrier_driver_name || ''}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, carrier_driver_name: e.target.value })
+                          }
+                          className="w-full p-1.5 rounded-lg border border-slate-300 mt-0.5"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10.5px] font-bold text-slate-700">
+                          Автомобиль:
                         </label>
+                        <input
+                          type="text"
+                          value={editForm.carrier_vehicle || ''}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, carrier_vehicle: e.target.value })
+                          }
+                          className="w-full p-1.5 rounded-lg border border-slate-300 mt-0.5"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10.5px] font-bold text-slate-700">
+                          Госномер ТС:
+                        </label>
+                        <input
+                          type="text"
+                          value={editForm.carrier_reg_number || ''}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, carrier_reg_number: e.target.value })
+                          }
+                          className="w-full p-1.5 rounded-lg border border-slate-300 mt-0.5 font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10.5px] font-bold text-slate-700">Телефон:</label>
+                        <PhoneInput
+                          value={editForm.carrier_phone || ''}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, carrier_phone: e.target.value })
+                          }
+                          className="w-full p-1.5 rounded-lg border border-slate-300 mt-0.5 font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10.5px] font-bold text-slate-700">Банк:</label>
+                        <input
+                          type="text"
+                          value={editForm.carrier_bank || ''}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, carrier_bank: e.target.value })
+                          }
+                          className="w-full p-1.5 rounded-lg border border-slate-300 mt-0.5"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10.5px] font-bold text-slate-700">Р/с:</label>
+                        <input
+                          type="text"
+                          value={editForm.carrier_account || ''}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, carrier_account: e.target.value })
+                          }
+                          className="w-full p-1.5 rounded-lg border border-slate-300 mt-0.5 font-mono"
+                        />
                       </div>
                     </div>
                   </div>
 
-                  {/* 3. Блок Маршрута и Перевозчика */}
+                  {/* 4. Блок Маршрута */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-white p-3.5 rounded-xl border border-amber-200">
                     <div>
                       <label className="font-bold text-slate-700">Дата и время погрузки:</label>
@@ -1144,8 +1741,12 @@ export const ExpeditorBoard: React.FC = () => {
                         if (editForm.client_passport_series && editForm.client_passport_number) {
                           fullPass = `Паспорт РФ: серия ${editForm.client_passport_series} № ${editForm.client_passport_number}, выдан ${editForm.client_passport_issued_by} ${editForm.client_passport_issued_date}, код подр. ${editForm.client_passport_code}. Зарег.: ${editForm.client_reg_address}`;
                         }
+                        const restEditForm = { ...editForm };
+                        delete restEditForm.id;
+                        delete restEditForm.created_at;
+                        delete restEditForm.updated_at;
                         const payload = {
-                          ...editForm,
+                          ...restEditForm,
                           client_passport: fullPass,
                         };
                         updatePaymentStatusMutation.mutate(
@@ -1197,8 +1798,36 @@ export const ExpeditorBoard: React.FC = () => {
                           : 'Не указан'}
                       </span>
                     </div>
-                    {selectedOrder.client_passport_series &&
-                    selectedOrder.client_passport_number ? (
+                    {selectedOrder.client_type === 'legal' ? (
+                      <div className="bg-white p-2 rounded-lg border border-slate-200 mt-1 space-y-0.5 text-[11px]">
+                        <div>
+                          <strong>ИНН:</strong> {selectedOrder.client_inn || '—'}
+                          {selectedOrder.client_kpp ? ` | КПП: ${selectedOrder.client_kpp}` : ''}
+                          {selectedOrder.client_ogrn ? ` | ОГРН: ${selectedOrder.client_ogrn}` : ''}
+                        </div>
+                        {selectedOrder.client_legal_address && (
+                          <div>
+                            <strong>Адрес:</strong> {selectedOrder.client_legal_address}
+                          </div>
+                        )}
+                        {(selectedOrder.client_contact || selectedOrder.client_email) && (
+                          <div>
+                            {selectedOrder.client_contact && (
+                              <span>
+                                <strong>Контакт:</strong> {selectedOrder.client_contact}
+                              </span>
+                            )}
+                            {selectedOrder.client_contact && selectedOrder.client_email && ' | '}
+                            {selectedOrder.client_email && (
+                              <span>
+                                <strong>Email:</strong> {selectedOrder.client_email}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ) : selectedOrder.client_passport_series &&
+                      selectedOrder.client_passport_number ? (
                       <div className="bg-white p-2 rounded-lg border border-slate-200 mt-1 space-y-0.5 text-[11px]">
                         <div>
                           <strong>Паспорт:</strong> серия {selectedOrder.client_passport_series} №{' '}
@@ -1244,16 +1873,27 @@ export const ExpeditorBoard: React.FC = () => {
                       <strong>ОГРНИП:</strong> {selectedOrder.carrier_ogrnip || '—'}
                     </div>
                     <div>
-                      <strong>Водитель:</strong> {selectedOrder.carrier_driver_name} (
-                      {formatPhone(selectedOrder.carrier_driver_phone)})
+                      <strong>Водитель:</strong> {selectedOrder.carrier_driver_name || '—'}
+                      {selectedOrder.carrier_driver_phone
+                        ? ` (${formatPhone(selectedOrder.carrier_driver_phone)})`
+                        : selectedOrder.carrier_phone
+                          ? ` (${formatPhone(selectedOrder.carrier_phone)})`
+                          : ''}
                     </div>
                     <div>
-                      <strong>Автомобиль:</strong> {selectedOrder.carrier_vehicle} —{' '}
-                      <strong>{selectedOrder.carrier_reg_number}</strong>
+                      <strong>Автомобиль:</strong> {selectedOrder.carrier_vehicle || '—'}
+                      {selectedOrder.carrier_reg_number ? (
+                        <>
+                          {' '}
+                          — <strong>{selectedOrder.carrier_reg_number}</strong>
+                        </>
+                      ) : null}
                     </div>
                     <div>
-                      <strong>Банк:</strong> {selectedOrder.carrier_bank} (Р/с{' '}
-                      {selectedOrder.carrier_account})
+                      <strong>Банк:</strong> {selectedOrder.carrier_bank || '—'}
+                      {selectedOrder.carrier_account
+                        ? ` (Р/с ${selectedOrder.carrier_account})`
+                        : ''}
                     </div>
                   </div>
                 </div>
@@ -1714,18 +2354,25 @@ export const ExpeditorBoard: React.FC = () => {
       {/* ── МОДАЛ СОЗДАНИЯ НОВОЙ ЗАЯВКИ ЭКСПЕДИТОРА ──────────────────────── */}
       {isNewModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-          <div className="bg-white w-full max-w-3xl rounded-3xl shadow-2xl border-2 border-slate-300 overflow-hidden">
-            <div className="bg-slate-900 text-white p-4 flex items-center justify-between">
+          <div className="bg-white w-full max-w-3xl rounded-3xl shadow-2xl border-2 border-slate-300 overflow-hidden my-auto max-h-[92vh] flex flex-col">
+            <div className="bg-slate-900 text-white p-4 flex items-center justify-between shrink-0">
               <h3 className="font-black text-sm uppercase">Новый рейс Экспедитора</h3>
               <button
+                type="button"
                 onClick={() => setIsNewModalOpen(false)}
-                className="w-7 h-7 rounded-lg bg-slate-800 text-slate-400 hover:text-white"
+                className="w-7 h-7 rounded-lg bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
-            <form onSubmit={handleCreateSubmit} className="p-5 space-y-4 text-xs">
+            <form onSubmit={handleCreateSubmit} className="p-5 space-y-4 text-xs overflow-y-auto">
+              {createError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 font-bold">
+                  {createError}
+                </div>
+              )}
+
               {/* Номер и тип клиента */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div>
@@ -1743,7 +2390,7 @@ export const ExpeditorBoard: React.FC = () => {
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() => setNewClientType('individual')}
+                      onClick={() => applyClientTypeChange('individual')}
                       className={`p-2 rounded-xl border-2 font-bold cursor-pointer transition flex items-center justify-center gap-1.5 ${
                         newClientType === 'individual'
                           ? 'border-indigo-600 bg-indigo-50 text-indigo-900'
@@ -1754,7 +2401,7 @@ export const ExpeditorBoard: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setNewClientType('legal')}
+                      onClick={() => applyClientTypeChange('legal')}
                       className={`p-2 rounded-xl border-2 font-bold cursor-pointer transition flex items-center justify-center gap-1.5 ${
                         newClientType === 'legal'
                           ? 'border-indigo-600 bg-indigo-50 text-indigo-900'
@@ -1769,8 +2416,37 @@ export const ExpeditorBoard: React.FC = () => {
 
               {/* Данные клиента */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-2 pb-2 border-b border-slate-200">
+                  <input
+                    type="text"
+                    value={newClientSearch}
+                    onChange={(e) => setNewClientSearch(e.target.value)}
+                    placeholder="🔍 Поиск заказчика в CRM (название, ИНН)..."
+                    className="w-full p-1.5 rounded-lg border border-slate-300 bg-white"
+                  />
+                  <select
+                    value={newClientId || ''}
+                    onChange={(e) => handleSelectClientFromCrm(e.target.value)}
+                    className="w-full p-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-800"
+                  >
+                    <option value="">
+                      Выбрать заказчика из CRM ({filteredClientsForPicker.length})...
+                    </option>
+                    {filteredClientsForPicker.map((cp) => (
+                      <option key={cp.id} value={cp.id}>
+                        {cp.name}
+                        {cp.inn ? ` (ИНН ${cp.inn})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div>
-                  <label className="font-bold text-slate-700">ФИО / Наименование заказчика:</label>
+                  <label className="font-bold text-slate-700">
+                    {newClientType === 'legal'
+                      ? 'Наименование заказчика (юрлицо / ИП):'
+                      : 'ФИО заказчика:'}
+                  </label>
                   <input
                     type="text"
                     value={newClientName}
@@ -1791,6 +2467,72 @@ export const ExpeditorBoard: React.FC = () => {
                     className="w-full p-2 rounded-lg border border-slate-300 mt-1"
                   />
                 </div>
+
+                {newClientType === 'legal' && (
+                  <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-2 pt-2 border-t border-slate-200">
+                    <div>
+                      <label className="font-bold text-slate-700">ИНН заказчика:</label>
+                      <input
+                        type="text"
+                        value={newClientInn}
+                        onChange={(e) => setNewClientInn(e.target.value)}
+                        placeholder="6600000000"
+                        className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-bold text-slate-700">КПП:</label>
+                      <input
+                        type="text"
+                        value={newClientKpp}
+                        onChange={(e) => setNewClientKpp(e.target.value)}
+                        placeholder="660001001"
+                        className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-bold text-slate-700">ОГРН / ОГРНИП:</label>
+                      <input
+                        type="text"
+                        value={newClientOgrn}
+                        onChange={(e) => setNewClientOgrn(e.target.value)}
+                        placeholder="1026600000000"
+                        className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono"
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="font-bold text-slate-700">Юридический адрес:</label>
+                      <input
+                        type="text"
+                        value={newClientLegalAddress}
+                        onChange={(e) => setNewClientLegalAddress(e.target.value)}
+                        placeholder="620000, Свердловская обл., ..."
+                        className="w-full p-2 rounded-lg border border-slate-300 mt-1"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-bold text-slate-700">Email:</label>
+                      <input
+                        type="email"
+                        value={newClientEmail}
+                        onChange={(e) => setNewClientEmail(e.target.value)}
+                        placeholder="info@company.ru"
+                        className="w-full p-2 rounded-lg border border-slate-300 mt-1"
+                      />
+                    </div>
+                    <div className="md:col-span-3">
+                      <label className="font-bold text-slate-700">Контактное лицо:</label>
+                      <input
+                        type="text"
+                        value={newClientContact}
+                        onChange={(e) => setNewClientContact(e.target.value)}
+                        placeholder="ФИО / должность представителя"
+                        className="w-full p-2 rounded-lg border border-slate-300 mt-1"
+                      />
+                    </div>
+                  </div>
+                )}
+
                 {newClientType === 'individual' && (
                   <div className="md:col-span-2 space-y-2 pt-2 border-t border-slate-200">
                     <div className="text-[10px] font-black uppercase text-slate-500">
@@ -1879,15 +2621,40 @@ export const ExpeditorBoard: React.FC = () => {
 
               {/* Перевозчик */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                <div className="md:col-span-3 grid grid-cols-1 md:grid-cols-2 gap-2 pb-2 border-b border-slate-200">
+                  <input
+                    type="text"
+                    value={newCarrierSearch}
+                    onChange={(e) => setNewCarrierSearch(e.target.value)}
+                    placeholder="🔍 Поиск перевозчика в CRM (название, ИНН)..."
+                    className="w-full p-1.5 rounded-lg border border-slate-300 bg-white"
+                  />
+                  <select
+                    value={newCarrierId || ''}
+                    onChange={(e) => handleSelectCarrierFromCrm(e.target.value)}
+                    className="w-full p-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-800"
+                  >
+                    <option value="">
+                      Выбрать перевозчика из CRM ({filteredCarriersForPicker.length})...
+                    </option>
+                    {filteredCarriersForPicker.map((cp) => (
+                      <option key={cp.id} value={cp.id}>
+                        {cp.type === 'supplier' ? '🚚 ' : ''}
+                        {cp.name}
+                        {cp.inn ? ` (ИНН ${cp.inn})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div className="md:col-span-2">
                   <label className="font-bold text-slate-700">Перевозчик (ИП / Организация):</label>
                   <input
                     type="text"
                     value={newCarrierName}
                     onChange={(e) => setNewCarrierName(e.target.value)}
-                    placeholder="ИП Салихов Руслан Маснавиевич"
+                    placeholder="Название перевозчика или выберите из CRM"
                     className="w-full p-2 rounded-lg border border-slate-300 mt-1"
-                    required
                   />
                 </div>
                 <div>
@@ -1896,8 +2663,8 @@ export const ExpeditorBoard: React.FC = () => {
                     type="text"
                     value={newCarrierInn}
                     onChange={(e) => setNewCarrierInn(e.target.value)}
-                    placeholder="741701150716"
-                    className="w-full p-2 rounded-lg border border-slate-300 mt-1"
+                    placeholder="660000000000"
+                    className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono"
                   />
                 </div>
                 <div>
@@ -1906,7 +2673,7 @@ export const ExpeditorBoard: React.FC = () => {
                     type="text"
                     value={newCarrierDriverName}
                     onChange={(e) => setNewCarrierDriverName(e.target.value)}
-                    placeholder="Салихов Руслан Маснавиевич"
+                    placeholder="ФИО водителя"
                     className="w-full p-2 rounded-lg border border-slate-300 mt-1"
                   />
                 </div>
@@ -1916,7 +2683,7 @@ export const ExpeditorBoard: React.FC = () => {
                     type="text"
                     value={newCarrierVehicle}
                     onChange={(e) => setNewCarrierVehicle(e.target.value)}
-                    placeholder="ГАЗ 2824DH (тент)"
+                    placeholder="Автоэвакуатор / тип ТС"
                     className="w-full p-2 rounded-lg border border-slate-300 mt-1"
                   />
                 </div>
@@ -1926,8 +2693,8 @@ export const ExpeditorBoard: React.FC = () => {
                     type="text"
                     value={newCarrierRegNumber}
                     onChange={(e) => setNewCarrierRegNumber(e.target.value)}
-                    placeholder="В 003 ХС 174"
-                    className="w-full p-2 rounded-lg border border-slate-300 mt-1"
+                    placeholder="А 000 АА 196"
+                    className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono"
                   />
                 </div>
                 <div className="md:col-span-3">
@@ -1937,7 +2704,7 @@ export const ExpeditorBoard: React.FC = () => {
                   <PhoneInput
                     value={newCarrierPhone}
                     onChange={(e) => setNewCarrierPhone(e.target.value)}
-                    placeholder="+7 (982) 360-02-56"
+                    placeholder="+7 (922) 000-00-00"
                     className="w-full p-2 rounded-lg border border-slate-300 mt-1"
                   />
                 </div>
@@ -1951,7 +2718,7 @@ export const ExpeditorBoard: React.FC = () => {
                     type="text"
                     value={newPickup}
                     onChange={(e) => setNewPickup(e.target.value)}
-                    placeholder="г. Верхняя Салда (2 адреса)"
+                    placeholder="Откуда"
                     className="w-full p-2 rounded-lg border border-slate-300 mt-1"
                     required
                   />
@@ -1962,7 +2729,7 @@ export const ExpeditorBoard: React.FC = () => {
                     type="text"
                     value={newDelivery}
                     onChange={(e) => setNewDelivery(e.target.value)}
-                    placeholder="Новосибирская обл., р.п. Кольцово"
+                    placeholder="Куда"
                     className="w-full p-2 rounded-lg border border-slate-300 mt-1"
                     required
                   />
@@ -1973,7 +2740,7 @@ export const ExpeditorBoard: React.FC = () => {
                     type="text"
                     value={newPickupDateTime}
                     onChange={(e) => setNewPickupDateTime(e.target.value)}
-                    placeholder="30.10.2026 г. ровно к 08:00"
+                    placeholder="Дата и время"
                     className="w-full p-2 rounded-lg border border-slate-300 mt-1"
                   />
                 </div>
@@ -1983,92 +2750,237 @@ export const ExpeditorBoard: React.FC = () => {
                     type="text"
                     value={newCargo}
                     onChange={(e) => setNewCargo(e.target.value)}
-                    placeholder="Личные (домашние) вещи, бытовой инвентарь"
+                    placeholder={
+                      newClientType === 'legal'
+                        ? 'Спецтехника / оборудование / груз'
+                        : 'Личные (домашние) вещи'
+                    }
                     className="w-full p-2 rounded-lg border border-slate-300 mt-1"
                   />
                 </div>
               </div>
 
-              {/* Финансы: клиент, задаток, водитель и этапы */}
-              <div className="bg-emerald-50/70 p-3 rounded-xl border border-emerald-300 space-y-2">
-                <div className="font-bold text-emerald-950 text-[11px] uppercase">
-                  Финансовые условия рейса:
+              {/* B2B параметры: наше юрлицо, договор, НДС, вес/объём/места, способ оплаты перевозчику */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5 bg-indigo-50/50 p-3 rounded-xl border border-indigo-200">
+                <div className="sm:col-span-2">
+                  <label className="font-bold text-slate-700">Наше юрлицо (экспедитор):</label>
+                  <select
+                    value={newLegalEntityId || legalEntities[0]?.id || ''}
+                    onChange={(e) => setNewLegalEntityId(e.target.value)}
+                    className="w-full p-2 rounded-lg border border-slate-300 bg-white mt-1 font-semibold"
+                  >
+                    {legalEntities.length === 0 ? (
+                      <option value="">По умолчанию (настройки организации)</option>
+                    ) : (
+                      legalEntities.map((le) => (
+                        <option key={le.id} value={le.id}>
+                          {le.name}
+                          {le.inn ? ` (ИНН ${le.inn})` : ''}
+                        </option>
+                      ))
+                    )}
+                  </select>
                 </div>
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                <div>
+                  <label className="font-bold text-slate-700">Ставка НДС:</label>
+                  <select
+                    value={newVatRate}
+                    onChange={(e) => setNewVatRate(e.target.value as 'none' | '5' | '7' | '20')}
+                    className="w-full p-2 rounded-lg border border-slate-300 bg-white mt-1 font-semibold"
+                  >
+                    <option value="none">Без НДС</option>
+                    <option value="5">НДС 5% (в т.ч.)</option>
+                    <option value="7">НДС 7% (в т.ч.)</option>
+                    <option value="20">НДС 20% (в т.ч.)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-bold text-slate-700">Оплата перевозчику:</label>
+                  <select
+                    value={newCarrierPaymentMethod}
+                    onChange={(e) =>
+                      setNewCarrierPaymentMethod(
+                        e.target.value as 'bank_transfer' | 'card_sbp' | 'cash',
+                      )
+                    }
+                    className="w-full p-2 rounded-lg border border-slate-300 bg-white mt-1 font-semibold"
+                  >
+                    <option value="bank_transfer">Безнал (р/с)</option>
+                    <option value="card_sbp">Карта / СБП</option>
+                    <option value="cash">Наличные</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-bold text-slate-700">Договор №:</label>
+                  <input
+                    type="text"
+                    value={newContractNumber}
+                    onChange={(e) => setNewContractNumber(e.target.value)}
+                    placeholder="Напр.: 14/2026"
+                    className="w-full p-2 rounded-lg border border-slate-300 bg-white mt-1"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-700">Дата договора:</label>
+                  <input
+                    type="date"
+                    value={newContractDate}
+                    onChange={(e) => setNewContractDate(e.target.value)}
+                    className="w-full p-2 rounded-lg border border-slate-300 bg-white mt-1"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-700">Вес (кг) / Объём (м³):</label>
+                  <div className="grid grid-cols-2 gap-1.5 mt-1">
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={newCargoWeightKg}
+                      onChange={(e) => setNewCargoWeightKg(e.target.value)}
+                      placeholder="кг"
+                      className="w-full p-2 rounded-lg border border-slate-300 bg-white font-mono"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={newCargoVolumeM3}
+                      onChange={(e) => setNewCargoVolumeM3(e.target.value)}
+                      placeholder="м³"
+                      className="w-full p-2 rounded-lg border border-slate-300 bg-white font-mono"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="font-bold text-slate-700">Кол-во мест:</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={newCargoPlaces}
+                    onChange={(e) => setNewCargoPlaces(e.target.value)}
+                    placeholder="шт."
+                    className="w-full p-2 rounded-lg border border-slate-300 bg-white mt-1 font-mono"
+                  />
+                </div>
+              </div>
+
+              {/* Финансы: клиент, перевозчик, схема оплаты */}
+              <div className="bg-emerald-50/70 p-3 rounded-xl border border-emerald-300 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="font-bold text-emerald-950 text-[11px] uppercase">
+                    Финансовые условия рейса:
+                  </span>
+                  <div className="flex items-center gap-1 bg-white p-0.5 rounded-lg border border-emerald-200">
+                    {(
+                      [
+                        { id: 'full_postpay', label: 'Постоплата (безнал)' },
+                        { id: 'full_prepay', label: 'Предоплата 100%' },
+                        { id: 'two_stage', label: '2 этапа + задаток' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setNewPaymentScheme(opt.id)}
+                        className={`px-2 py-1 rounded text-[10.5px] font-bold cursor-pointer transition ${
+                          newPaymentScheme === opt.id
+                            ? 'bg-emerald-600 text-white'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <div>
                     <label className="font-bold text-slate-700">Сумма Заказчика (Всего):</label>
                     <input
                       type="number"
+                      min="0"
                       value={newTotalClientPrice}
                       onChange={(e) => setNewTotalClientPrice(e.target.value)}
                       className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono font-bold text-emerald-900"
-                      placeholder="100000"
+                      placeholder="30000"
                     />
                   </div>
                   <div>
                     <label className="font-bold text-slate-700">Ставка перевозчика:</label>
                     <input
                       type="number"
+                      min="0"
                       value={newCarrierFreightPrice}
                       onChange={(e) => setNewCarrierFreightPrice(e.target.value)}
                       className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono font-bold text-slate-900"
-                      placeholder="70000"
+                      placeholder="27000"
                     />
                   </div>
-                  <div>
-                    <label className="font-bold text-slate-700">Задаток клиента (₽):</label>
-                    <input
-                      type="number"
-                      value={newDepositAmount}
-                      onChange={(e) => setNewDepositAmount(e.target.value)}
-                      className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono font-bold text-indigo-900"
-                      placeholder="5000"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-bold text-slate-700">1 этап (на погрузке):</label>
-                    <input
-                      type="number"
-                      value={newStage1Amount}
-                      onChange={(e) => setNewStage1Amount(e.target.value)}
-                      className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono"
-                      placeholder="20000"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-bold text-slate-700">2 этап (на выгрузке):</label>
-                    <input
-                      type="number"
-                      value={newStage2Amount}
-                      onChange={(e) => setNewStage2Amount(e.target.value)}
-                      className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono"
-                      placeholder="50000"
-                    />
+                  <div className="flex items-end">
+                    <div className="w-full p-2 rounded-lg bg-white border border-emerald-300 font-mono font-black text-emerald-900 text-xs">
+                      Маржа:{' '}
+                      {calculateExpeditorMargin(
+                        newTotalClientPrice,
+                        newCarrierFreightPrice,
+                      ).toLocaleString('ru-RU')}{' '}
+                      ₽
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-1 border-t border-emerald-200">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={newDepositPaid}
-                      onChange={(e) => setNewDepositPaid(e.target.checked)}
-                      className="w-4 h-4 rounded text-emerald-600"
-                    />
-                    <span className="font-bold text-emerald-950 text-[11px]">
-                      Задаток {Number(newDepositAmount || 0).toLocaleString('ru-RU')} ₽ уже внесён
-                      клиентом
-                    </span>
-                  </label>
-
-                  <div className="text-[11px] font-mono font-black text-emerald-900">
-                    Ожидаемая маржа: +
-                    {(
-                      Number(newTotalClientPrice || 0) - Number(newCarrierFreightPrice || 0)
-                    ).toLocaleString('ru-RU')}{' '}
-                    ₽
+                {newPaymentScheme === 'two_stage' && (
+                  <div className="space-y-2 pt-2 border-t border-emerald-200">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div>
+                        <label className="font-bold text-slate-700">Задаток клиента (₽):</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={newDepositAmount}
+                          onChange={(e) => setNewDepositAmount(e.target.value)}
+                          className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono font-bold text-indigo-900"
+                          placeholder="5000"
+                        />
+                      </div>
+                      <div>
+                        <label className="font-bold text-slate-700">1 этап (на погрузке):</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={newStage1Amount}
+                          onChange={(e) => setNewStage1Amount(e.target.value)}
+                          className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono"
+                          placeholder="20000"
+                        />
+                      </div>
+                      <div>
+                        <label className="font-bold text-slate-700">2 этап (на выгрузке):</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={newStage2Amount}
+                          onChange={(e) => setNewStage2Amount(e.target.value)}
+                          className="w-full p-2 rounded-lg border border-slate-300 mt-1 font-mono"
+                          placeholder="50000"
+                        />
+                      </div>
+                    </div>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newDepositPaid}
+                        onChange={(e) => setNewDepositPaid(e.target.checked)}
+                        className="w-4 h-4 rounded text-emerald-600"
+                      />
+                      <span className="font-bold text-emerald-950 text-[11px]">
+                        Задаток {Number(newDepositAmount || 0).toLocaleString('ru-RU')} ₽ уже внесён
+                        клиентом
+                      </span>
+                    </label>
                   </div>
-                </div>
+                )}
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t">
@@ -2092,11 +3004,31 @@ export const ExpeditorBoard: React.FC = () => {
         </div>
       )}
 
+      {/* ── МОДАЛКА ПРОВОДКИ РЕЙСА ПО БАЗЕ ───────────────────────────────── */}
+      {postingOrder && (
+        <ExpeditorPostModal
+          order={postingOrder}
+          wallets={wallets}
+          isPending={postToLedgerMutation.isPending}
+          error={postError}
+          onClose={() => {
+            setPostingOrder(null);
+            setPostError(null);
+          }}
+          onSubmit={(payload) => postToLedgerMutation.mutate({ id: postingOrder.id, payload })}
+        />
+      )}
+
       {/* ── ОКНО ПЕЧАТИ ДОКУМЕНТОВ ───────────────────────────────────────── */}
       {printDoc && (
         <ExpeditorPrintDocs
           order={printDoc.order}
           docType={printDoc.type}
+          legalEntity={
+            legalEntities.find((le) => le.id === printDoc.order.legal_entity_id) ||
+            legalEntities[0] ||
+            null
+          }
           onClose={() => setPrintDoc(null)}
         />
       )}

@@ -1,19 +1,36 @@
 'use client';
 
 import React from 'react';
-import type { ExpeditorOrder } from '@/app/api/ati-expeditor/route';
+import type { ExpeditorLegalEntity, ExpeditorOrder } from '@/app/api/ati-expeditor/route';
 
 interface ExpeditorPrintDocsProps {
   order: ExpeditorOrder;
   docType: 'order' | 'offer';
+  legalEntity?: ExpeditorLegalEntity | null;
   onClose: () => void;
 }
 
 export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
   order,
   docType,
+  legalEntity,
   onClose,
 }) => {
+  const expName = legalEntity?.name || 'Экспедитор (не выбрано юрлицо в настройках)';
+  const expInn = legalEntity?.inn || '—';
+  const expKpp = legalEntity?.kpp || '';
+  const expOgrn = legalEntity?.ogrn || '—';
+  const expAddress = legalEntity?.legal_address || '—';
+  const expBank = legalEntity?.bank_name || '—';
+  const expAccount = legalEntity?.bank_account || '—';
+  const expCorr = legalEntity?.corr_account || '—';
+  const expBik = legalEntity?.bik || '—';
+  const expShortSign = legalEntity?.name || 'Экспедитор';
+  const vatLabel =
+    order.vat_rate && order.vat_rate !== 'none'
+      ? `в т.ч. НДС ${order.vat_rate}% (${Number(order.vat_amount || 0).toLocaleString('ru-RU')} ₽)`
+      : 'без НДС';
+
   const handlePrint = () => {
     window.print();
   };
@@ -87,18 +104,23 @@ export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
                     1. ЭКСПЕДИТОР
                   </td>
                   <td className="p-2 align-top">
-                    <div className="font-bold">ИП Нигамедьянов Александр Сергеевич</div>
-                    <div>ОГРНИП: 321665800053976 | ИНН: 660704814106</div>
+                    <div className="font-bold">{expName}</div>
                     <div>
-                      Адрес: 624760, Свердловская обл., г. Верхняя Салда, ул. 25 Октября, д. 11, кв.
-                      22
+                      ОГРН/ОГРНИП: {expOgrn} | ИНН: {expInn}
+                      {expKpp ? ` | КПП: ${expKpp}` : ''}
                     </div>
+                    <div>Адрес: {expAddress}</div>
                     <div>
-                      Банк: АО «ТБАНК», Р/с 40802810500001961654, Корр. счет 30101810145250000974,
-                      БИК 044525974
+                      Банк: {expBank}, Р/с {expAccount}, Корр. счет {expCorr}, БИК {expBik}
                     </div>
-                    <div className="font-bold text-slate-900 mt-1">
-                      Официальный номер для связи и фиксации инцидентов (MAX): +7 (922) 180-09-11
+                    {order.contract_number && (
+                      <div className="mt-1">
+                        <strong>Основание:</strong> Договор № {order.contract_number}
+                        {order.contract_date ? ` от ${order.contract_date}` : ''}
+                      </div>
+                    )}
+                    <div className="mt-0.5 text-[10.5px]">
+                      <strong>Налоговый режим / НДС по заявке:</strong> {vatLabel}
                     </div>
                   </td>
                 </tr>
@@ -110,7 +132,7 @@ export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
                   </td>
                   <td className="p-2 align-top">
                     <div className="font-bold text-slate-950 text-[11.5px]">
-                      {order.client_name || 'Вельбой Василий Михайлович'}
+                      {order.client_name || '—'}
                     </div>
                     {order.client_type === 'individual' ? (
                       <div className="space-y-0.5 mt-0.5">
@@ -124,18 +146,18 @@ export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
                               {order.client_passport_code}
                             </>
                           ) : (
-                            order.client_passport || 'Паспорт гражданина РФ'
+                            order.client_passport || '—'
                           )}
                         </div>
-                        <div>
-                          <strong>Адрес регистрации:</strong>{' '}
-                          {order.client_reg_address ||
-                            'Свердловская обл., г. Верхняя Салда, ул. Энгельса, д. 85, корп. 2, кв. 135'}
-                        </div>
+                        {order.client_reg_address && (
+                          <div>
+                            <strong>Адрес регистрации:</strong> {order.client_reg_address}
+                          </div>
+                        )}
                         <div>
                           <strong>Телефон (мессенджер «MAX»):</strong>{' '}
                           <span className="font-mono font-bold text-slate-900">
-                            {order.client_phone || '+7 961 226-94-95'}
+                            {order.client_phone || '—'}
                           </span>
                         </div>
                       </div>
@@ -143,9 +165,22 @@ export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
                       <div className="space-y-0.5 mt-0.5">
                         <div>
                           <strong>ИНН:</strong> {order.client_inn || '—'}
+                          {order.client_kpp ? ` | КПП: ${order.client_kpp}` : ''}
+                          {order.client_ogrn ? ` | ОГРН: ${order.client_ogrn}` : ''}
                         </div>
+                        {order.client_legal_address && (
+                          <div>
+                            <strong>Юр. адрес:</strong> {order.client_legal_address}
+                          </div>
+                        )}
+                        {order.client_contact && (
+                          <div>
+                            <strong>Контактное лицо:</strong> {order.client_contact}
+                          </div>
+                        )}
                         <div>
                           <strong>Телефон:</strong> {order.client_phone || '—'}
+                          {order.client_email ? ` | E-mail: ${order.client_email}` : ''}
                         </div>
                       </div>
                     )}
@@ -158,32 +193,28 @@ export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
                     2. ПЕРЕВОЗЧИК
                   </td>
                   <td className="p-2 align-top">
-                    <div className="font-bold">
-                      {order.carrier_name || 'ИП Салихов Руслан Маснавиевич'}
-                    </div>
+                    <div className="font-bold">{order.carrier_name || '—'}</div>
                     <div>
-                      ОГРНИП: {order.carrier_ogrnip || '314745717500013'} | ИНН:{' '}
-                      {order.carrier_inn || '741701150716'}
+                      ИНН: {order.carrier_inn || '—'}
+                      {order.carrier_ogrnip ? ` | ОГРН/ОГРНИП: ${order.carrier_ogrnip}` : ''}
                     </div>
+                    {order.carrier_passport && <div>Паспорт: {order.carrier_passport}</div>}
+                    {order.carrier_reg_address && (
+                      <div>Адрес регистрации: {order.carrier_reg_address}</div>
+                    )}
+                    {(order.carrier_bank || order.carrier_account) && (
+                      <div>
+                        Банк: {order.carrier_bank || '—'}
+                        {order.carrier_account ? `, Р/с ${order.carrier_account}` : ''}
+                        {order.carrier_corr_account
+                          ? `, Корр. счет ${order.carrier_corr_account}`
+                          : ''}
+                        {order.carrier_bik ? `, БИК ${order.carrier_bik}` : ''}
+                      </div>
+                    )}
                     <div>
-                      Паспорт:{' '}
-                      {order.carrier_passport ||
-                        'серия 75 25 № 412915, выдан 18.07.2025 г. ГУ МВД России по Челябинской обл., код 740-031'}
-                    </div>
-                    <div>
-                      Адрес регистрации:{' '}
-                      {order.carrier_reg_address ||
-                        '456920, Челябинская обл., Саткинский р-н, рп. Сулея, ул. Лермонтова, д. 91'}
-                    </div>
-                    <div>
-                      Банк: {order.carrier_bank || 'АО «ТБАНК»'}, Р/с{' '}
-                      {order.carrier_account || '40802810400004121397'}, Корр. счет{' '}
-                      {order.carrier_corr_account || '30101810145250000974'}, БИК{' '}
-                      {order.carrier_bik || '044525974'}
-                    </div>
-                    <div>
-                      Телефон: {order.carrier_phone || '+7 (982) 360-02-56'} | E-mail:{' '}
-                      {order.carrier_email || 'ruslansalichov65@yandex.ru'}
+                      Телефон: {order.carrier_phone || '—'}
+                      {order.carrier_email ? ` | E-mail: ${order.carrier_email}` : ''}
                     </div>
                   </td>
                 </tr>
@@ -195,17 +226,19 @@ export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
                   </td>
                   <td className="p-2 align-top">
                     <div>
-                      <strong>Автомобиль:</strong>{' '}
-                      {order.carrier_vehicle || 'ГАЗ 2824DH (бортовой тентованный)'}, Гос. номер:{' '}
-                      <strong>{order.carrier_reg_number || 'В 003 ХС 174'}</strong> | VIN:{' '}
-                      {order.carrier_vin || 'XU42824DHJ0003324'}
+                      <strong>Автомобиль:</strong> {order.carrier_vehicle || '—'}
+                      {order.carrier_reg_number ? (
+                        <>
+                          , Гос. номер: <strong>{order.carrier_reg_number}</strong>
+                        </>
+                      ) : null}
+                      {order.carrier_vin ? ` | VIN: ${order.carrier_vin}` : ''}
                     </div>
                     <div>
-                      <strong>Водитель:</strong>{' '}
-                      {order.carrier_driver_name || 'Салихов Руслан Маснавиевич'} |{' '}
-                      {order.carrier_driver_license ||
-                        'В/у: 74 32 432701 (кат. A, A1, B, B1, C, C1, M)'}{' '}
-                      | Тел: {order.carrier_driver_phone || '+7 (982) 360-02-56'}
+                      <strong>Водитель:</strong> {order.carrier_driver_name || '—'}
+                      {order.carrier_driver_license ? ` | ${order.carrier_driver_license}` : ''}
+                      {(order.carrier_driver_phone || order.carrier_phone) &&
+                        ` | Тел: ${order.carrier_driver_phone || order.carrier_phone}`}
                     </div>
                     {order.passenger_in_cabin && (
                       <div className="mt-1 font-bold text-slate-900 bg-amber-50 p-1.5 border border-amber-300 rounded">
@@ -225,14 +258,14 @@ export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
                   <td className="p-2 align-top">
                     <div>
                       <strong>Маршрут следования:</strong>{' '}
-                      {order.pickup_route_title || 'г. Верхняя Салда (Свердловская обл.)'} —{' '}
-                      {order.delivery_route_title || 'Новосибирская обл., р.п. Кольцово'}
+                      {order.pickup_route_title || order.pickup_address || '—'} —{' '}
+                      {order.delivery_route_title || order.delivery_address || '—'}
                     </div>
                     <div className="mt-1">
-                      <strong>Погрузка:</strong> {order.pickup_address}
+                      <strong>Погрузка:</strong> {order.pickup_address || '—'}
                     </div>
                     <div className="mt-1">
-                      <strong>Разгрузка:</strong> {order.delivery_address}
+                      <strong>Разгрузка:</strong> {order.delivery_address || '—'}
                     </div>
                   </td>
                 </tr>
@@ -245,7 +278,7 @@ export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
                   <td className="p-2 align-top">
                     <div>
                       <strong>Точное время подачи автомобиля под погрузку:</strong>{' '}
-                      {order.pickup_date_time || '30.10.2026 г. ровно к 08:00'}
+                      {order.pickup_date_time || 'По согласованию'}
                     </div>
                     <div>
                       Планируемый срок прибытия на разгрузку:{' '}
@@ -261,15 +294,13 @@ export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
                   </td>
                   <td className="p-2 align-top">
                     <div>
-                      <strong>Груз:</strong>{' '}
-                      {order.cargo_description ||
-                        'Личные (домашние) вещи физического лица, бытовой инвентарь.'}
+                      <strong>Груз:</strong> {order.cargo_description || '—'}
                     </div>
-                    <div className="mt-1">
-                      <strong>Условия ПРР:</strong>{' '}
-                      {order.loading_conditions ||
-                        'Погрузка на всех точках в г. Верхняя Салда осуществляется Заказчиком самостоятельно. Перевозчик (водитель) обязан оказать помощь при разгрузке на обеих точках в р.п. Кольцово (помощь включена в стоимость перевозки).'}
-                    </div>
+                    {order.loading_conditions && (
+                      <div className="mt-1">
+                        <strong>Условия ПРР:</strong> {order.loading_conditions}
+                      </div>
+                    )}
                   </td>
                 </tr>
 
@@ -309,7 +340,7 @@ export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
                           </strong>{' '}
                           —{' '}
                           {order.stage1_terms ||
-                            'выплачивается Экспедитором наличными денежными средствами сразу после завершения погрузки на обеих точках непосредственно перед отправлением автомобиля.'}
+                            'выплачивается Экспедитором наличными денежными средствами после завершения погрузки.'}
                         </div>
                         <div>
                           <strong>
@@ -317,11 +348,15 @@ export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
                           </strong>{' '}
                           —{' '}
                           {order.stage2_terms ||
-                            'оплачивается Заказчиком (физическим лицом) наличными денежными средствами Перевозчику на второй (конечной) точке разгрузки.'}
+                            'оплачивается Заказчиком на конечной точке разгрузки.'}
                         </div>
                       </div>
+                    ) : order.payment_scheme === 'full_prepay' ? (
+                      <div>Оплата: 100% безналичная предоплата по счёту до начала перевозки.</div>
                     ) : (
-                      <div>Оплата по договоренности: 100% постоплата по оригиналам документов.</div>
+                      <div>
+                        Оплата: 100% безналичная постоплата по счёту / акту выполненных работ.
+                      </div>
                     )}
                   </td>
                 </tr>
@@ -353,21 +388,22 @@ export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
             <div className="border border-slate-900 p-2 bg-slate-50 text-[10.5px]">
               <strong>Юридическая фиксация инцидентов:</strong> О любых задержках в пути,
               разногласиях, поломках или обстоятельствах, влияющих на исполнение рейса, Перевозчик
-              обязан незамедлительно заявлять в момент их возникновения сообщением в мессенджер по
-              номеру Экспедитора: <strong>+7 (922) 180-09-11</strong> для официальной фиксации.
+              обязан незамедлительно заявлять в момент их возникновения по официальному контакту
+              Экспедитора для фиксации.
             </div>
 
             {/* Подписи и печати */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-6 border-t border-slate-400">
               <div className="space-y-1">
                 <div className="font-bold uppercase text-[11px]">ЭКСПЕДИТОР</div>
-                <div className="font-bold">ИП Нигамедьянов Александр Сергеевич</div>
+                <div className="font-bold">{expName}</div>
                 <div className="text-[10px] text-slate-600">
-                  ИНН: 660704814106 / ОГРНИП: 321665800053976
+                  ИНН: {expInn}
+                  {expKpp ? ` / КПП: ${expKpp}` : ''} / ОГРН: {expOgrn}
                 </div>
                 <div className="pt-8 flex items-end">
                   <div className="border-b border-slate-900 w-full text-center text-[10px] text-slate-500">
-                    / Нигамедьянов А.С. /
+                    / {expShortSign} /
                   </div>
                   <div className="ml-1 text-[10px] text-slate-400">М.П.</div>
                 </div>
@@ -375,13 +411,14 @@ export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
 
               <div className="space-y-1">
                 <div className="font-bold uppercase text-[11px]">ПЕРЕВОЗЧИК</div>
-                <div className="font-bold">{order.carrier_name}</div>
+                <div className="font-bold">{order.carrier_name || '—'}</div>
                 <div className="text-[10px] text-slate-600">
-                  ИНН: {order.carrier_inn} / ОГРНИП: {order.carrier_ogrnip}
+                  ИНН: {order.carrier_inn || '—'}
+                  {order.carrier_ogrnip ? ` / ОГРНИП: ${order.carrier_ogrnip}` : ''}
                 </div>
                 <div className="pt-8 flex items-end">
                   <div className="border-b border-slate-900 w-full text-center text-[10px] text-slate-500">
-                    / {order.carrier_driver_name || 'Салихов Р.М.'} /
+                    / {order.carrier_driver_name || order.carrier_name || 'Перевозчик'} /
                   </div>
                   <div className="ml-1 text-[10px] text-slate-400">М.П.</div>
                 </div>
@@ -391,15 +428,17 @@ export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
                 <div className="font-bold uppercase text-[11px] text-slate-900">
                   ЗАКАЗЧИК ПЕРЕВОЗКИ
                 </div>
-                <div className="font-bold truncate">{order.client_name || 'Вельбой В.М.'}</div>
+                <div className="font-bold truncate">{order.client_name || '—'}</div>
                 <div className="text-[10px] text-slate-600">
-                  {order.client_passport_series && order.client_passport_number
-                    ? `Паспорт ${order.client_passport_series} ${order.client_passport_number}`
-                    : 'Паспорт гражданина РФ'}
+                  {order.client_type === 'legal'
+                    ? `ИНН: ${order.client_inn || '—'}${order.client_kpp ? ` / КПП: ${order.client_kpp}` : ''}`
+                    : order.client_passport_series && order.client_passport_number
+                      ? `Паспорт ${order.client_passport_series} ${order.client_passport_number}`
+                      : 'Паспорт гражданина РФ'}
                 </div>
                 <div className="pt-6 flex items-end">
                   <div className="border-b border-slate-900 w-full text-center text-[10px] text-slate-500">
-                    / {order.client_name.split(' ').slice(0, 2).join(' ') || 'Заказчик'} /
+                    / {(order.client_name || 'Заказчик').split(' ').slice(0, 2).join(' ')} /
                   </div>
                 </div>
               </div>
@@ -428,11 +467,10 @@ export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
             </div>
 
             <p className="text-[11px]">
-              Индивидуальный предприниматель <strong>Нигамедьянов Александр Сергеевич</strong>{' '}
-              (ОГРНИП 321665800053976, ИНН 660704814106), именуемый в дальнейшем «Экспедитор»,
-              адресует настоящую Оферту любому лицу (индивидуальному предпринимателю или
-              юридическому лицу), имеющему намерение оказать услуги перевозки (далее —
-              «Перевозчик»).
+              <strong>{expName}</strong> (ОГРН/ОГРНИП {expOgrn}, ИНН {expInn}
+              {expKpp ? `, КПП ${expKpp}` : ''}), именуемый в дальнейшем «Экспедитор», адресует
+              настоящую Оферту любому лицу (индивидуальному предпринимателю или юридическому лицу),
+              имеющему намерение оказать услуги перевозки (далее — «Перевозчик»).
             </p>
 
             <div className="space-y-2 text-[11px]">
@@ -490,8 +528,8 @@ export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
                     <div className="pl-3 mt-0.5 font-sans">
                       • Номер Перевозчика ({order.carrier_name}):{' '}
                       <strong>{order.carrier_phone || '+7 (982) 360-02-56'}</strong>
-                      <br />• Номер Экспедитора (ИП Нигамедьянов А.С.):{' '}
-                      <strong>+7 (922) 180-09-11</strong>
+                      <br />• Контакт Экспедитора ({expShortSign}):{' '}
+                      <strong>по реквизитам договора</strong>
                     </div>
                   </li>
                   <li>
@@ -533,14 +571,15 @@ export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
             <div className="grid grid-cols-2 gap-4 pt-4 border-t border-slate-400 text-[11px]">
               <div className="space-y-1">
                 <div className="font-bold uppercase">ЭКСПЕДИТОР</div>
-                <div className="font-bold">ИП Нигамедьянов Александр Сергеевич</div>
+                <div className="font-bold">{expName}</div>
                 <div className="text-[10px] text-slate-600">
-                  ИНН: 660704814106 | ОГРНИП: 321665800053976
+                  ИНН: {expInn}
+                  {expKpp ? ` | КПП: ${expKpp}` : ''} | ОГРН: {expOgrn}
                 </div>
-                <div>Тел. (мессенджер «MAX»): +7 (922) 180-09-11</div>
+                <div className="text-[10px] text-slate-600">Адрес: {expAddress}</div>
                 <div className="pt-6 flex items-end">
                   <div className="border-b border-slate-900 w-48 text-center text-[10px] text-slate-500">
-                    / Нигамедьянов А.С. /
+                    / {expShortSign} /
                   </div>
                   <div className="ml-2 text-[10px] text-slate-400">М.П.</div>
                 </div>
@@ -552,10 +591,10 @@ export const ExpeditorPrintDocs: React.FC<ExpeditorPrintDocsProps> = ({
                 <div className="text-[10px] text-slate-600">
                   ИНН: {order.carrier_inn} | ОГРНИП: {order.carrier_ogrnip}
                 </div>
-                <div>Тел. (мессенджер «MAX»): {order.carrier_phone || '+7 (982) 360-02-56'}</div>
+                <div>Тел.: {order.carrier_phone || '—'}</div>
                 <div className="pt-6 flex items-end">
                   <div className="border-b border-slate-900 w-48 text-center text-[10px] text-slate-500">
-                    / {order.carrier_driver_name || 'Салихов Р.М.'} /
+                    / {order.carrier_driver_name || order.carrier_name || 'Перевозчик'} /
                   </div>
                   <div className="ml-2 text-[10px] text-slate-400">М.П.</div>
                 </div>
