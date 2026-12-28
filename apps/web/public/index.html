@@ -275,8 +275,8 @@
   }
   </script>
 
-  <!-- Tailwind CSS CDN -->
-  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Tailwind CSS (локально, без зарубежных CDN) -->
+  <script src="/vendor/tailwindcss.js"></script>
   <script>
     tailwind.config = {
       darkMode: 'class',
@@ -323,11 +323,9 @@
       }
     }
   </script>
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="/vendor/lucide.min.js"></script>
 
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wght@0,400;0,500;0,600;0,700;0,800;0,900;1,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/vendor/fonts/archivo.css">
 
   <style>
     /* =====================================================================
@@ -2563,6 +2561,11 @@
                 </div>
               </div>
 
+              <label class="flex items-start gap-2.5 text-[11px] leading-snug text-slate-300 cursor-pointer select-none">
+                <input type="checkbox" id="order-pd-consent" class="mt-0.5 w-4 h-4 rounded border-slate-500 accent-orange-600 flex-shrink-0 cursor-pointer">
+                <span>Даю <a href="/consent.html" target="_blank" class="text-brand-400 underline hover:text-brand-300 font-semibold">согласие на обработку персональных данных</a> и ознакомлен с <a href="/privacy.html" target="_blank" class="text-brand-400 underline hover:text-brand-300 font-semibold">Политикой обработки ПДн</a>.</span>
+              </label>
+
               <button type="submit" id="form-submit-btn" class="w-full py-4 rounded-2xl bg-gradient-to-r from-brand-600 via-amber-600 to-brand-500 hover:from-brand-500 hover:to-amber-400 text-white font-black text-xs sm:text-sm shadow-xl shadow-brand-900/40 transition transform active:scale-95 flex items-center justify-center gap-2">
                 <i id="btn-submit-icon" data-lucide="send" class="w-4 h-4"></i>
                 <span id="btn-submit-text">Отправить онлайн-заявку на рейс</span>
@@ -2868,6 +2871,10 @@
         </div>
 
         <div class="pt-2 space-y-2.5">
+          <label class="flex items-start gap-2 text-[11px] leading-snug cursor-pointer select-none" style="color: #332d22 !important;">
+            <input type="checkbox" id="etrn-pd-consent" class="mt-0.5 w-4 h-4 rounded border-[#8c8577] accent-emerald-600 flex-shrink-0 cursor-pointer">
+            <span>Даю <a href="/consent.html" target="_blank" class="text-emerald-800 underline font-semibold">согласие на обработку ПДн</a> и ознакомлен с <a href="/privacy.html" target="_blank" class="text-emerald-800 underline font-semibold">Политикой</a>.</span>
+          </label>
           <button type="submit" id="etrn-submit-btn" class="w-full py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs sm:text-sm shadow-xl shadow-emerald-950/20 transition transform active:scale-95 flex items-center justify-center gap-2 cursor-pointer">
             <i data-lucide="send" class="w-4 h-4"></i>
             <span>Отправить вопрос специалисту</span>
@@ -2919,11 +2926,40 @@
         <div class="font-bold text-white">ИП Нигамедьянов Александр Сергеевич</div>
         <div class="text-[11px] text-slate-500 mt-0.5">ИНН 660704814106 • ОГРНИП 321665800053976 • Верхняя Салда • Без НДС (УСН)</div>
       </div>
-      <div class="text-[11px] text-slate-400">
-        © 2026 tk501.ru. Все права защищены.
+      <div class="flex flex-wrap items-center justify-center sm:justify-end gap-x-4 gap-y-1 text-[11px] text-slate-400">
+        <a href="/privacy.html" class="hover:text-brand-400 underline underline-offset-2 transition">Политика обработки ПДн</a>
+        <a href="/consent.html" class="hover:text-brand-400 underline underline-offset-2 transition">Согласие на обработку ПДн</a>
+        <span>© 2026 tk501.ru</span>
       </div>
     </div>
   </footer>
+
+  <!-- Компактный баннер cookies -->
+  <div id="cookie-banner" class="hidden fixed bottom-16 lg:bottom-4 left-3 right-3 sm:left-auto sm:right-4 sm:max-w-xl z-40 rounded-2xl bg-white border border-slate-700 shadow-2xl px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-[11px] text-slate-200">
+    <div class="leading-snug">
+      Используем cookies и Яндекс.Метрику для работы и анализа сайта.
+      <a href="/privacy.html#cookies" class="text-brand-400 underline font-semibold whitespace-nowrap">Подробнее</a>
+    </div>
+    <div class="flex items-center gap-2 flex-shrink-0">
+      <button type="button" onclick="setCookieConsent('essential')" class="px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-100 hover:bg-slate-800 text-slate-200 font-bold whitespace-nowrap cursor-pointer">Только необходимые</button>
+      <button type="button" onclick="setCookieConsent('all')" class="px-3 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-500 text-white font-bold whitespace-nowrap cursor-pointer">Принять</button>
+    </div>
+  </div>
+  <script>
+    (function () {
+      try {
+        if (!localStorage.getItem('tk501_cookie_consent')) {
+          var b = document.getElementById('cookie-banner');
+          if (b) b.classList.remove('hidden');
+        }
+      } catch (e) {}
+    })();
+    function setCookieConsent(mode) {
+      try { localStorage.setItem('tk501_cookie_consent', mode); } catch (e) {}
+      var b = document.getElementById('cookie-banner');
+      if (b) b.classList.add('hidden');
+    }
+  </script>
 
   <!-- ========================================================================= -->
   <!-- JAVASCRIPT ЛОГИКА -->
@@ -3817,6 +3853,14 @@ Email: uralavto707@mail.ru
         return;
       }
 
+      // Проверка согласия на обработку ПДн (152-ФЗ)
+      const consentEl = document.getElementById('order-pd-consent');
+      if (consentEl && !consentEl.checked) {
+        showToast('Подтвердите согласие на обработку персональных данных');
+        consentEl.focus();
+        return;
+      }
+
       const formattedPhone = getFormattedPhoneNumber();
       const submitBtn = document.getElementById('form-submit-btn');
       const submitBtnText = document.getElementById('btn-submit-text');
@@ -4030,6 +4074,14 @@ Email: uralavto707@mail.ru
         }
         if (errEl) errEl.classList.remove('hidden');
         showToast('Пожалуйста, введите полный номер телефона (все 10 цифр)');
+        return;
+      }
+
+      // 3. Проверка согласия на обработку ПДн (152-ФЗ)
+      const etrnConsentEl = document.getElementById('etrn-pd-consent');
+      if (etrnConsentEl && !etrnConsentEl.checked) {
+        showToast('Подтвердите согласие на обработку персональных данных');
+        etrnConsentEl.focus();
         return;
       }
 

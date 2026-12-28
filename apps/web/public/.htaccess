@@ -1,0 +1,14 @@
+RewriteEngine On
+
+# 1. Редирект со старого домена ancargo66.ru на основной домен tk501.ru
+RewriteCond %{HTTP_HOST} ^(www\.)?ancargo66\.ru$ [NC]
+RewriteRule ^(.*)$ https://tk501.ru/$1 [R=301,L]
+
+# 2. Редирект с www.tk501.ru на основной домен без www
+RewriteCond %{HTTP_HOST} ^www\.tk501\.ru$ [NC]
+RewriteRule ^(.*)$ https://tk501.ru/$1 [R=301,L]
+
+# 3. Принудительный редирект HTTP -> HTTPS (с учётом прокси nginx на REG.RU)
+RewriteCond %{HTTPS} !=on
+RewriteCond %{HTTP:X-Forwarded-Proto} !https
+RewriteRule ^(.*)$ https://%{HTTP_HOST}/$1 [R=301,L]

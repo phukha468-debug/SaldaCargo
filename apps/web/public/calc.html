@@ -47,13 +47,11 @@
     <link rel="preconnect" href="https://app.tk501.ru" />
     <link rel="dns-prefetch" href="https://app.tk501.ru" />
 
-      <!-- Google Fonts: Archivo -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,400;1,700&display=swap" rel="stylesheet">
+  <!-- Шрифт Archivo (локально, без зарубежных CDN) -->
+  <link rel="stylesheet" href="/vendor/fonts/archivo.css">
 
-    <!-- Tailwind CSS -->
-    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tailwind CSS (локально, без зарубежных CDN) -->
+    <script src="/vendor/tailwindcss.js"></script>
     <script>
       tailwind.config = {
         darkMode: 'class',
@@ -113,7 +111,7 @@
           },
         },
       };</script>
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="/vendor/lucide.min.js"></script>
     <!-- Яндекс.Карты API v2.1 -->
     <script src="https://api-maps.yandex.ru/2.1/?apikey=bb711687-f130-43ef-bde7-9308dfa82254&lang=ru_RU&load=package.full" type="text/javascript"></script>
 
@@ -1391,6 +1389,17 @@
               </div>
             </div>
 
+            <!-- Согласие на обработку ПДн (152-ФЗ) -->
+            <label class="flex items-start gap-2 text-[11px] leading-snug text-slate-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                id="calc-pd-consent"
+                onchange="updateSubmitButtonState()"
+                class="mt-0.5 w-4 h-4 rounded border-slate-500 accent-orange-600 flex-shrink-0 cursor-pointer"
+              />
+              <span>Даю <a href="/consent.html" target="_blank" class="text-brand-400 underline font-semibold">согласие на обработку ПДн</a> и ознакомлен с <a href="/privacy.html" target="_blank" class="text-brand-400 underline font-semibold">Политикой обработки ПДн</a>.</span>
+            </label>
+
             <!-- Кнопка оформления заказа -->
             <button
               type="button"
@@ -2483,8 +2492,9 @@
         const name = document.getElementById('clientName')?.value.trim() || '';
         const phone = document.getElementById('clientPhone')?.value || '';
         const validPhone = isPhoneValid(phone);
+        const pdConsent = document.getElementById('calc-pd-consent')?.checked || false;
 
-        const isValid = addr.length >= 3 && name.length >= 2 && validPhone;
+        const isValid = addr.length >= 3 && name.length >= 2 && validPhone && pdConsent;
 
         const btn = document.getElementById('submitBtn');
         const icon = document.getElementById('submitBtnIcon');
@@ -2511,6 +2521,7 @@
             if (addr.length < 3) missing.push('адрес доставки');
             if (name.length < 2) missing.push('имя клиента');
             if (!validPhone) missing.push('телефон клиента (+7)');
+            if (!pdConsent) missing.push('согласие на обработку ПДн');
             hint.innerText = `⚠️ Заполните: ${missing.join(', ')}`;
             hint.className = 'text-[10px] text-amber-400/90 text-center font-medium';
           }
@@ -3901,6 +3912,11 @@
           document.getElementById('clientPhone')?.focus();
           return;
         }
+        if (!document.getElementById('calc-pd-consent')?.checked) {
+          alert('Пожалуйста, подтвердите согласие на обработку персональных данных!');
+          document.getElementById('calc-pd-consent')?.focus();
+          return;
+        }
 
         const extraAddress = hasExtraPoint ? 'Выбросить старую мебель (утилизация: +1 000 ₽)' : '';
         const hasDisposal = Boolean(hasExtraPoint);
@@ -4393,5 +4409,42 @@
         </div>
       </div>
     </div>
+    <footer class="mt-8 border-t border-slate-800 bg-dark-950 text-slate-400 text-[11px] py-4 px-4">
+      <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left">
+        <div>ИП Нигамедьянов А.С. • ИНН 660704814106 • ОГРНИП 321665800053976 • tk501.ru</div>
+        <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+          <a href="/privacy.html" class="hover:text-brand-400 underline underline-offset-2">Политика обработки ПДн</a>
+          <a href="/consent.html" class="hover:text-brand-400 underline underline-offset-2">Согласие на обработку ПДн</a>
+          <a href="/" class="hover:text-brand-400">На главную</a>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Компактный баннер cookies -->
+    <div id="cookie-banner" class="hidden fixed bottom-4 left-3 right-3 sm:left-auto sm:right-4 sm:max-w-xl z-40 rounded-2xl bg-dark-950 border border-slate-700 shadow-2xl px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-[11px] text-slate-200">
+      <div class="leading-snug">
+        Используем cookies и Яндекс.Метрику для работы и анализа сайта.
+        <a href="/privacy.html#cookies" class="text-brand-400 underline font-semibold whitespace-nowrap">Подробнее</a>
+      </div>
+      <div class="flex items-center gap-2 flex-shrink-0">
+        <button type="button" onclick="setCookieConsent('essential')" class="px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-100 hover:bg-slate-800 text-slate-200 font-bold whitespace-nowrap cursor-pointer">Только необходимые</button>
+        <button type="button" onclick="setCookieConsent('all')" class="px-3 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-500 text-slate-950 font-bold whitespace-nowrap cursor-pointer">Принять</button>
+      </div>
+    </div>
+    <script>
+      (function () {
+        try {
+          if (!localStorage.getItem('tk501_cookie_consent')) {
+            var b = document.getElementById('cookie-banner');
+            if (b) b.classList.remove('hidden');
+          }
+        } catch (e) {}
+      })();
+      function setCookieConsent(mode) {
+        try { localStorage.setItem('tk501_cookie_consent', mode); } catch (e) {}
+        var b = document.getElementById('cookie-banner');
+        if (b) b.classList.add('hidden');
+      }
+    </script>
   </body>
 </html>
