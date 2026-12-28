@@ -2,6 +2,15 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { generateWaybill4cHtml } from '@saldacargo/domain-service';
+import { normalizePlate } from '../../../../document-templates/route';
+
+function parseFuelLiters(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const normalized = String(raw).replace(',', '.').trim();
+  if (!normalized) return undefined;
+  const num = Number(normalized);
+  return Number.isFinite(num) && num >= 0 ? num : undefined;
+}
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -70,9 +79,43 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       return order.driver?.name || 'Никифоров Д.В.';
     })();
 
+    const normVehiclePlate = normalizePlate(order.vehicle?.reg_number);
+    let vehicleTemplateFields: Record<string, string> = {};
+    if (normVehiclePlate && order.id !== 'blank') {
+      let presetQuery = (supabase.from('order_presets') as any)
+        .select('title, carrier_settings, updated_at')
+        .eq('is_active', true)
+        .ilike('title', '[ПЛ]%')
+        .order('updated_at', { ascending: false });
+      if (order.organization_id) {
+        presetQuery = presetQuery.eq('organization_id', order.organization_id);
+      }
+      const { data: presets } = await presetQuery;
+      const matchedPreset = (presets || []).find((p: any) => {
+        const rawReg = p.carrier_settings?.vehicle_reg || p.title?.replace(/^\[ПЛ\]\s*/, '').trim();
+        return normalizePlate(rawReg) === normVehiclePlate;
+      });
+      if (matchedPreset?.carrier_settings?.fields) {
+        vehicleTemplateFields = matchedPreset.carrier_settings.fields;
+      }
+    }
+
+    const vehicleBrandText =
+      order.vehicle?.brand_name ||
+      order.vehicle?.short_name ||
+      vehicleTemplateFields.vehBrand ||
+      'ГАЗ 2834-LM (Валдай)';
+    const isValdai = /валдай|valdai|3010|2834|33106/i.test(
+      `${order.vehicle?.brand_name || ''} ${order.vehicle?.short_name || ''} ${vehicleTemplateFields.vehBrand || ''}`,
+    );
+    const waybillSeries = String(vehicleTemplateFields.docSeries || '').trim() || '26';
+    const fuelGivenLiters = parseFuelLiters(vehicleTemplateFields.t2_fuelGiven) ?? 150;
+    const fuelStartLiters =
+      parseFuelLiters(vehicleTemplateFields.t2_fuelStart) ?? (isValdai ? fuelGivenLiters : 45);
+
     const html = generateWaybill4cHtml(
       {
-        series: '26',
+        series: waybillSeries,
         number: order.waybill_number?.replace('ПЛ-', '') || String(order.order_number),
         date: order.base_doc_date || order.created_at.slice(0, 10),
         organization: {
@@ -84,7 +127,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
           phone: '+7 (922) 180-09-11',
         },
         vehicle: {
-          brand: order.vehicle?.brand_name || order.vehicle?.short_name || 'ГАЗ 2834-LM (Валдай)',
+          brand: vehicleBrandText,
           regNumber: order.vehicle?.reg_number || 'О 188 ТА 196',
           garageNumber: order.vehicle?.garage_number || '096',
           fuelType: order.vehicle?.fuel_type || 'ДТ',
@@ -141,8 +184,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
             trip?.started_at || order.actual_loading_arrival_at || '2026-11-04T08:00:00+05:00',
           actualArrival:
             trip?.ended_at || order.actual_loading_departure_at || '2026-11-04T17:35:00+05:00',
-          fuelStartLiters: 45,
-          fuelGivenLiters: 150,
+          fuelStartLiters,
+          fuelGivenLiters,
           fuelEndLiters: 65,
           fuelConsumedNorm: 135,
           fuelConsumedActual: 130,
