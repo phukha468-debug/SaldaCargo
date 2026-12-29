@@ -43,4 +43,15 @@ describe('poolClassification — commercial advances vs staff payroll', () => {
     });
     expect(byUser).toBe('payroll_linear');
   });
+
+  it('classifies truck parking as other, not rent_office', () => {
+    const group = classifyBusinessExpenseGroup({
+      amount: '10000.00',
+      direction: 'expense',
+      description: 'Стоянка Фусо',
+      category: { code: 'OTHER_EXPENSE', name: 'Прочий расход' },
+      related_user_id: null,
+    });
+    expect(group).toBe('other');
+  });
 });

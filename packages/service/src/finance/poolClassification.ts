@@ -305,7 +305,7 @@ export function classifyBusinessExpenseGroup(
   if (
     catCode === 'RENT' ||
     catCode === 'OFFICE_COMMS' ||
-    /аренд|офис|стоянк|база|связь|интернет|телефон|wialon|виалон|глонасс|1с\b|эдо|контур|сбис/i.test(
+    /аренд|офис|база|связь|интернет|телефон|wialon|виалон|глонасс|1с\b|эдо|контур|сбис/i.test(
       combined,
     )
   ) {
