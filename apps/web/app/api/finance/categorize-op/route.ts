@@ -236,24 +236,26 @@ export async function POST(req: Request) {
         }
       }
 
-      // Антидубль: если за ±24ч уже проведён расход с Р/С на точно эту же сумму
+      // Антидубль: если за ±96ч (по transaction_date ИЛИ created_at) уже проведён расход
+      // с этого же реального кошелька (Р/С, Сейф или Карта) на точно эту же сумму — включая топливные пулы.
       if (
         direction === 'expense' &&
-        fromWallet === BANK_ID &&
-        !isFuelPoolTarget &&
+        fromWallet &&
+        fromWallet !== FUEL_CARD_ID &&
+        fromWallet !== FUEL_CUBE_ID &&
         numAmount > 0 &&
         !body.allow_duplicate
       ) {
         const dup = await findRecentDuplicateExpense(supabase, {
           organizationId,
-          walletId: BANK_ID,
+          walletId: fromWallet,
           amount: numAmount,
           txDateIso: txDate,
         });
         if (dup) {
           return NextResponse.json(
             {
-              error: `Расход с Р/С на ${numAmount.toLocaleString('ru-RU')} ₽ уже проведён («${dup.description}»). Чтобы избежать задвоения, операция заблокирована.`,
+              error: `Расход на ${numAmount.toLocaleString('ru-RU')} ₽ с этого кошелька уже проведён («${dup.description}»). Чтобы избежать задвоения, операция заблокирована.`,
               code: 'DUPLICATE_EXPENSE_FOUND',
               duplicate_candidate: dup,
             },

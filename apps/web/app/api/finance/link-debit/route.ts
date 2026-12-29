@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { DEFAULT_ORGANIZATION_ID, FINANCIAL_WALLETS, toIdempotencyUuid } from '@saldacargo/shared';
 import {
+  checkBankOpAllocationLimit,
   findUnlinkedExactExpenseMatch,
   invalidateWalletsCache,
   syncLinkedTransactionsToBankWallet,
@@ -102,6 +103,26 @@ export async function POST(req: Request) {
     const actorId: string | null = adminUser?.id ?? null;
 
     if (body.mode === 'link_existing') {
+      const requestedTotal = body.allocations.reduce((sum, a) => sum + a.allocated_amount, 0);
+      const excludeTxIds = new Set(body.allocations.map((a) => a.transaction_id));
+      const limitCheck = await checkBankOpAllocationLimit(supabase, {
+        organizationId,
+        bankOperationId: body.bank_operation_id,
+        bankOperationAmount: body.bank_operation_amount,
+        requestedAmount: requestedTotal,
+        excludeTransactionIds: excludeTxIds,
+      });
+      if (!limitCheck.allowed) {
+        return NextResponse.json(
+          {
+            error: `Превышена сумма банковской операции: уже привязано ${limitCheck.existingAllocated.toLocaleString('ru-RU')} ₽ из ${limitCheck.bankOperationAmount.toLocaleString('ru-RU')} ₽. Попытка добавить ещё ${limitCheck.requestedAllocated.toLocaleString('ru-RU')} ₽ заблокирована.`,
+            code: 'BANK_OP_OVER_ALLOCATED',
+            allocation_limit: limitCheck,
+          },
+          { status: 409 },
+        );
+      }
+
       const rows = body.allocations.map((a) => ({
         organization_id: organizationId,
         bank_operation_id: body.bank_operation_id,
@@ -140,19 +161,36 @@ export async function POST(req: Request) {
 
     if (body.mode === 'create_and_link') {
       const txDate = body.bank_operation_date || new Date().toISOString();
+      const requestedTotal = body.items.reduce((sum, item) => sum + item.amount, 0);
+      const limitCheck = await checkBankOpAllocationLimit(supabase, {
+        organizationId,
+        bankOperationId: body.bank_operation_id,
+        bankOperationAmount: body.bank_operation_amount,
+        requestedAmount: requestedTotal,
+      });
+      if (!limitCheck.allowed) {
+        return NextResponse.json(
+          {
+            error: `Превышена сумма банковской операции: уже привязано ${limitCheck.existingAllocated.toLocaleString('ru-RU')} ₽ из ${limitCheck.bankOperationAmount.toLocaleString('ru-RU')} ₽. Попытка создать расход ещё на ${limitCheck.requestedAllocated.toLocaleString('ru-RU')} ₽ заблокирована.`,
+            code: 'BANK_OP_OVER_ALLOCATED',
+            allocation_limit: limitCheck,
+          },
+          { status: 409 },
+        );
+      }
+
       const createdTxs: any[] = [];
       const createdLinks: any[] = [];
       const matchedExistingIds = new Set<string>();
       const prematchedPayrollByIdx = new Map<number, DuplicateExpenseCandidate>();
 
       // Антидубль (предпроверка до вставки, чтобы не создавать частичный сплит):
-      // если за ±48ч уже есть непривязанный расход на точно эту сумму:
+      // если за ±96ч (по transaction_date ИЛИ created_at) уже есть непривязанный расход
+      // на точно эту сумму (включая пополнение топливных пулов):
       // - для «Выплата зарплаты...» бесшовно привязываем к существующей выплате;
       // - для прочих расходов (если не передан force_create) блокируем 409 Conflict.
       for (let i = 0; i < body.items.length; i++) {
         const item = body.items[i]!;
-        const hasTargetPool = item.target_pool === 'fuel_cube' || item.target_pool === 'fuel_card';
-        if (hasTargetPool) continue;
 
         const matches = await findUnlinkedExactExpenseMatch(supabase, {
           organizationId,

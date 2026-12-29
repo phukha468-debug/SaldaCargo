@@ -101,23 +101,25 @@ export const POST = createMiniappApiHandler(
         : null;
     const supabase = createAdminClient();
 
-    // Антидубль при ручном создании расхода с Р/С: блокируем повторную запись на ту же сумму за ±24ч
+    // Антидубль при ручном создании расхода с любого реального кошелька (Р/С, Сейф, Карта, включая пулы ГСМ):
+    // блокируем повторную запись на ту же сумму за ±96ч.
     if (
       body.direction === 'expense' &&
-      body.payment_method === 'bank_transfer' &&
-      !poolTargetWalletId &&
+      walletId &&
+      walletId !== ids.fuelCardId &&
+      walletId !== ids.fuelCubeId &&
       !body.allow_duplicate
     ) {
       const dup = await findRecentDuplicateExpense(supabase, {
         organizationId: auth.organizationId,
-        walletId: ids.bankId,
+        walletId,
         amount: parsedAmount,
         txDateIso: new Date().toISOString(),
       });
       if (dup) {
         return NextResponse.json(
           {
-            error: `Расход с Р/С на ${parsedAmount.toLocaleString('ru-RU')} ₽ уже проведён («${dup.description}»). Чтобы избежать задвоения, операция заблокирована.`,
+            error: `Расход на ${parsedAmount.toLocaleString('ru-RU')} ₽ с этого кошелька уже проведён («${dup.description}»). Чтобы избежать задвоения, операция заблокирована.`,
             code: 'DUPLICATE_EXPENSE_FOUND',
             duplicate_candidate: dup,
           },

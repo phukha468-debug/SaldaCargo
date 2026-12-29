@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { consolidateSplitTBankOperations, type TBankOperation } from '../integrations/tbank';
 import {
+  checkBankOpAllocationLimit,
   computeBankDebitStatuses,
+  DEFAULT_DUPLICATE_WINDOW_HOURS,
   findRecentDuplicateExpense,
   findUnlinkedExactExpenseMatch,
   isBankCommissionOp,
@@ -218,10 +220,8 @@ describe('bankDebitMatching', () => {
                 eq: () => ({
                   eq: () => ({
                     eq: () => ({
-                      gte: () => ({
-                        lte: () => ({
-                          order: async () => ({ data: mockTxs }),
-                        }),
+                      or: () => ({
+                        order: async () => ({ data: mockTxs }),
                       }),
                     }),
                   }),
@@ -278,10 +278,8 @@ describe('bankDebitMatching', () => {
               eq: () => ({
                 eq: () => ({
                   eq: () => ({
-                    gte: () => ({
-                      lte: () => ({
-                        order: async () => ({ data: mockTxs }),
-                      }),
+                    or: () => ({
+                      order: async () => ({ data: mockTxs }),
                     }),
                   }),
                 }),
@@ -310,6 +308,106 @@ describe('bankDebitMatching', () => {
       excludeTxId: 'tx-existing',
     });
     expect(excluded).toBeNull();
+    expect(DEFAULT_DUPLICATE_WINDOW_HOURS).toBe(96);
+  });
+
+  it('catches duplicate expense across 72h gap (e.g. 24.12 carrier vs 27.12 bank op) using 96h window', async () => {
+    let capturedOrFilter = '';
+    const mockTxs = [
+      {
+        id: 'tx-evac-24',
+        amount: '27000.00',
+        from_wallet_id: 'wallet-bank',
+        description: 'Перевозчик № 24.12 от 24.12.2026 (Автоэвакуатор)',
+        transaction_date: '2026-12-24T07:59:42Z',
+        created_at: '2026-12-24T07:59:42Z',
+      },
+    ];
+
+    const mockSupabase = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            eq: () => ({
+              eq: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    or: (filter: string) => {
+                      capturedOrFilter = filter;
+                      return {
+                        order: async () => ({ data: mockTxs }),
+                      };
+                    },
+                  }),
+                }),
+              }),
+            }),
+          }),
+        }),
+      }),
+    };
+
+    const dup = await findRecentDuplicateExpense(mockSupabase, {
+      organizationId: 'org-1',
+      walletId: 'wallet-bank',
+      amount: 27000,
+      txDateIso: '2026-12-27T02:00:00Z',
+    });
+
+    expect(dup?.id).toBe('tx-evac-24');
+    expect(capturedOrFilter).toContain('transaction_date.gte.2026-12-23T02:00:00.000Z');
+    expect(capturedOrFilter).toContain('created_at.lte.2026-12-31T02:00:00.000Z');
+  });
+
+  it('blocks bank operation over-allocation while allowing splits and ignoring cancelled txs', async () => {
+    const existingLinks = [
+      { transaction_id: 'tx-active', allocated_amount: '27000.00' },
+      { transaction_id: 'tx-cancelled', allocated_amount: '27000.00' },
+    ];
+    const txStatuses = [
+      { id: 'tx-active', lifecycle_status: 'approved' },
+      { id: 'tx-cancelled', lifecycle_status: 'cancelled' },
+    ];
+
+    const mockSupabase = {
+      from: (table: string) => {
+        if (table === 'bank_debit_links') {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: async () => ({ data: existingLinks }),
+              }),
+            }),
+          };
+        }
+        return {
+          select: () => ({
+            in: async () => ({ data: txStatuses }),
+          }),
+        };
+      },
+    };
+
+    // Trying to allocate another 27 000 to an already-allocated 27 000 op MUST be blocked
+    const blocked = await checkBankOpAllocationLimit(mockSupabase, {
+      organizationId: 'org-1',
+      bankOperationId: 'op-fuel-27k',
+      bankOperationAmount: 27000,
+      requestedAmount: 27000,
+    });
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.existingAllocated).toBe(27000);
+    expect(blocked.totalAfter).toBe(54000);
+
+    // Legitimate split: 27 000 already used on a 30 000 op, adding 3 000 is allowed
+    const splitAllowed = await checkBankOpAllocationLimit(mockSupabase, {
+      organizationId: 'org-1',
+      bankOperationId: 'op-split-30k',
+      bankOperationAmount: 30000,
+      requestedAmount: 3000,
+    });
+    expect(splitAllowed.allowed).toBe(true);
+    expect(splitAllowed.totalAfter).toBe(30000);
   });
 
   it('consolidates split T-Bank credit payments sharing rrn+authCode into a single operation and matches existing link', () => {

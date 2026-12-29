@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from 'next/server';
-import { invalidateWalletsCache } from '@saldacargo/domain-service';
+import { findRecentDuplicateExpense, invalidateWalletsCache } from '@saldacargo/domain-service';
 import { createWebApiHandler } from '@/lib/api';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { normalizeExpeditorRow } from '../../route';
@@ -167,6 +167,24 @@ export const POST = createWebApiHandler(
           'expense',
         );
         const carrierDesc = `Перевозчик ${order.order_number} (${order.carrier_name || 'привлечённый транспорт'}): ${routeLabel}${noteSuffix}`;
+        if (body.carrier_mode === 'paid' && body.carrier_wallet_id) {
+          const dup = await findRecentDuplicateExpense(supabase, {
+            organizationId: orgId,
+            walletId: body.carrier_wallet_id,
+            amount: carrierAmount,
+            txDateIso,
+          });
+          if (dup) {
+            return NextResponse.json(
+              {
+                error: `Расход на ${carrierAmount.toLocaleString('ru-RU')} ₽ с этого кошелька уже проведён («${dup.description}»). Проверьте, не привязана ли оплата перевозчику из выписки Т-Банка.`,
+                code: 'DUPLICATE_EXPENSE_FOUND',
+                duplicate_candidate: dup,
+              },
+              { status: 409 },
+            );
+          }
+        }
         const { data: expTx, error: expErr } = await (supabase.from('transactions') as any)
           .insert({
             organization_id: orgId,

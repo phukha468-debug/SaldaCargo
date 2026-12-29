@@ -409,9 +409,93 @@ export interface DuplicateExpenseCandidate {
 const BALANCE_ADJUSTMENT_RE = /корректировка остатка|корректировка баланса/i;
 const PAYROLL_PAYOUT_RE = /^выплата зарплаты/i;
 
+export const DEFAULT_DUPLICATE_WINDOW_HOURS = 96;
+
 /**
- * Ищет все непривязанные к `bank_debit_links` расходные транзакции (Р/С или Сейф)
- * на точно такую же сумму (±0.01 ₽) в окне ±48 часов.
+ * Результат проверки лимита распределения одной банковской операции в `bank_debit_links`.
+ */
+export interface BankOpAllocationLimitResult {
+  allowed: boolean;
+  existingAllocated: number;
+  requestedAllocated: number;
+  totalAfter: number;
+  bankOperationAmount: number;
+}
+
+/**
+ * Гарантирует, что суммарное распределение одной банковской операции Т-Банка
+ * (`SUM(allocated_amount)` по активным транзакциям) не превышает `bank_operation_amount`.
+ * Разрешает легальные сплиты (например, 1000 + 1000 + 1000 = 3000), но жёстко блокирует
+ * двойную привязку одной и той же операции (2× суммы).
+ */
+export async function checkBankOpAllocationLimit(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  params: {
+    organizationId: string;
+    bankOperationId: string;
+    bankOperationAmount: number;
+    requestedAmount: number;
+    excludeTransactionIds?: Set<string>;
+    toleranceRub?: number;
+  },
+): Promise<BankOpAllocationLimitResult> {
+  const tolerance = params.toleranceRub ?? 0.01;
+  const { data: existingLinks } = await supabase
+    .from('bank_debit_links')
+    .select('transaction_id, allocated_amount')
+    .eq('organization_id', params.organizationId)
+    .eq('bank_operation_id', params.bankOperationId);
+
+  const links = Array.isArray(existingLinks)
+    ? (existingLinks as Array<{ transaction_id: string; allocated_amount: string | number }>)
+    : [];
+
+  let existingAllocated = 0;
+  if (links.length > 0) {
+    const txIds = links
+      .map((l) => l.transaction_id)
+      .filter((id) => !params.excludeTransactionIds?.has(id));
+    if (txIds.length > 0) {
+      const { data: txRows } = await supabase
+        .from('transactions')
+        .select('id, lifecycle_status')
+        .in('id', txIds);
+
+      const cancelledSet = new Set(
+        (Array.isArray(txRows) ? txRows : [])
+          .filter(
+            (r: { id: string; lifecycle_status?: string | null }) =>
+              r.lifecycle_status === 'cancelled',
+          )
+          .map((r: { id: string }) => r.id),
+      );
+
+      for (const link of links) {
+        if (params.excludeTransactionIds?.has(link.transaction_id)) continue;
+        if (cancelledSet.has(link.transaction_id)) continue;
+        existingAllocated += parseFloat(String(link.allocated_amount ?? '0')) || 0;
+      }
+    }
+  }
+
+  existingAllocated = Math.round(existingAllocated * 100) / 100;
+  const requestedAllocated = Math.round(params.requestedAmount * 100) / 100;
+  const totalAfter = Math.round((existingAllocated + requestedAllocated) * 100) / 100;
+  const bankOperationAmount = Math.round(params.bankOperationAmount * 100) / 100;
+
+  return {
+    allowed: totalAfter <= bankOperationAmount + tolerance,
+    existingAllocated,
+    requestedAllocated,
+    totalAfter,
+    bankOperationAmount,
+  };
+}
+
+/**
+ * Ищет непривязанные к `bank_debit_links` расходы на точно такую же сумму в окне ±96ч
+ * (по `transaction_date` ИЛИ `created_at`).
  * Используется для блокировки создания дубля при разборе списаний с Р/С (`create_and_link`).
  */
 export async function findUnlinkedExactExpenseMatch(
@@ -430,7 +514,7 @@ export async function findUnlinkedExactExpenseMatch(
   const centerMs = Date.parse(params.txDateIso);
   if (!Number.isFinite(centerMs) || params.amount <= 0) return [];
 
-  const windowMs = (params.windowHours ?? 48) * 3600 * 1000;
+  const windowMs = (params.windowHours ?? DEFAULT_DUPLICATE_WINDOW_HOURS) * 3600 * 1000;
   const fromIso = new Date(centerMs - windowMs).toISOString();
   const toIso = new Date(centerMs + windowMs).toISOString();
 
@@ -441,8 +525,9 @@ export async function findUnlinkedExactExpenseMatch(
     .eq('direction', 'expense')
     .eq('lifecycle_status', 'approved')
     .eq('settlement_status', 'completed')
-    .gte('created_at', fromIso)
-    .lte('created_at', toIso)
+    .or(
+      `and(transaction_date.gte.${fromIso},transaction_date.lte.${toIso}),and(created_at.gte.${fromIso},created_at.lte.${toIso})`,
+    )
     .order('created_at', { ascending: false });
 
   if (!Array.isArray(candidates) || candidates.length === 0) return [];
@@ -513,8 +598,9 @@ export async function findUnlinkedExactExpenseMatch(
 }
 
 /**
- * Проверяет наличие недавнего расхода на точно такую же сумму с того же кошелька (обычно Р/С)
- * в окне ±24 часов, чтобы предотвратить дубль при ручном добавлении расхода.
+ * Проверяет наличие недавнего расхода на точно такую же сумму с того же кошелька
+ * (Р/С, Сейф или Карта) в окне ±96 часов (по `transaction_date` ИЛИ `created_at`),
+ * чтобы предотвратить дубль при ручном добавлении, категоризации или проводке.
  */
 export async function findRecentDuplicateExpense(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -531,7 +617,7 @@ export async function findRecentDuplicateExpense(
   const centerMs = Date.parse(params.txDateIso);
   if (!Number.isFinite(centerMs) || params.amount <= 0 || !params.walletId) return null;
 
-  const windowMs = (params.windowHours ?? 24) * 3600 * 1000;
+  const windowMs = (params.windowHours ?? DEFAULT_DUPLICATE_WINDOW_HOURS) * 3600 * 1000;
   const fromIso = new Date(centerMs - windowMs).toISOString();
   const toIso = new Date(centerMs + windowMs).toISOString();
 
@@ -543,8 +629,9 @@ export async function findRecentDuplicateExpense(
     .eq('from_wallet_id', params.walletId)
     .eq('lifecycle_status', 'approved')
     .eq('settlement_status', 'completed')
-    .gte('created_at', fromIso)
-    .lte('created_at', toIso)
+    .or(
+      `and(transaction_date.gte.${fromIso},transaction_date.lte.${toIso}),and(created_at.gte.${fromIso},created_at.lte.${toIso})`,
+    )
     .order('created_at', { ascending: false });
 
   if (!Array.isArray(candidates) || candidates.length === 0) return null;
