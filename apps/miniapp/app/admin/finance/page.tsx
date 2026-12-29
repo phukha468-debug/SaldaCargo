@@ -410,6 +410,11 @@ function FinanceContent() {
                         <p className="font-bold text-zinc-900 text-sm truncate">
                           {cleanTitle || tx.category?.name || '—'}
                         </p>
+                        {tx.asset && (
+                          <span className="text-[9px] font-black bg-amber-50 text-amber-800 border border-amber-200 px-1.5 py-0.5 rounded shrink-0">
+                            {tx.asset.reg_number || tx.asset.short_name}
+                          </span>
+                        )}
                         {trips.length > 0 && (
                           <span className="text-[9px] font-black bg-blue-50 text-blue-600 px-1.5 py-0.5 rounded shrink-0">
                             {trips.length} рейсов
@@ -1457,6 +1462,8 @@ function AddTransactionForm({
   const [amount, setAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [targetPool, setTargetPool] = useState<'none' | 'fuel_cube' | 'fuel_card'>('none');
+  const [assetId, setAssetId] = useState('');
+  const [fuelLiters, setFuelLiters] = useState('');
   const [description, setDescription] = useState('');
   const [error, setError] = useState('');
 
@@ -1467,12 +1474,33 @@ function AddTransactionForm({
     staleTime: 60000,
   });
 
+  const { data: fleetAssets = [] } = useQuery<
+    Array<{ id: string; short_name: string | null; reg_number: string | null }>
+  >({
+    queryKey: ['admin-assets-for-expense'],
+    queryFn: () => fetch('/api/admin/assets').then((r) => (r.ok ? r.json() : [])),
+    enabled: direction === 'expense',
+    staleTime: 60000,
+  });
+
   const categories =
     direction === 'income'
       ? INCOME_CATEGORIES
       : dynamicExpenseCats && dynamicExpenseCats.length > 0
         ? dynamicExpenseCats.filter((c) => !c.code?.startsWith('PAYROLL_'))
         : EXPENSE_CATEGORIES;
+
+  const selectedCategory = categories.find((c) => c.id === categoryId);
+  const selectedCatName = (selectedCategory?.name || '').toLowerCase();
+  const isFuelExpense =
+    direction === 'expense' &&
+    targetPool === 'none' &&
+    Boolean(
+      selectedCategory &&
+      (selectedCategory.code === 'FUEL' ||
+        selectedCatName.includes('гсм') ||
+        selectedCatName.includes('топлив')),
+    );
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -1485,6 +1513,8 @@ function AddTransactionForm({
           amount,
           payment_method: paymentMethod,
           target_pool: direction === 'expense' ? targetPool : 'none',
+          asset_id: isFuelExpense ? assetId || null : null,
+          fuel_liters: isFuelExpense && fuelLiters.trim() ? fuelLiters.trim() : null,
           description,
         }),
       }).then(async (r) => {
@@ -1499,6 +1529,9 @@ function AddTransactionForm({
   const handleSubmit = () => {
     if (!categoryId) return setError('Выберите категорию');
     if (!amount || parseFloat(amount) <= 0) return setError('Введите сумму');
+    if (isFuelExpense && !assetId) {
+      return setError('Выберите машину из парка для списания ГСМ');
+    }
     setError('');
     mutation.mutate();
   };
@@ -1597,6 +1630,42 @@ function AddTransactionForm({
           ))}
         </div>
       </div>
+
+      {/* Выбор машины (обязательно для прямого расхода ГСМ) */}
+      {isFuelExpense && (
+        <div className="space-y-1.5 bg-amber-50 border border-amber-200 rounded-xl p-3">
+          <label className="text-[10px] font-black text-amber-800 uppercase tracking-widest">
+            Машина из парка * (обязательно для ГСМ)
+          </label>
+          <div className="flex items-center gap-2">
+            <select
+              value={assetId}
+              onChange={(e) => {
+                setAssetId(e.target.value);
+                if (error) setError('');
+              }}
+              className={`flex-1 min-w-0 rounded-lg border-2 bg-white px-3 h-11 text-sm font-bold text-zinc-900 focus:outline-none ${
+                assetId ? 'border-amber-400' : 'border-red-300'
+              }`}
+            >
+              <option value="">Выберите машину...</option>
+              {fleetAssets.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {[a.short_name, a.reg_number].filter(Boolean).join(' · ') || 'ТС'}
+                </option>
+              ))}
+            </select>
+            <input
+              type="number"
+              inputMode="decimal"
+              value={fuelLiters}
+              onChange={(e) => setFuelLiters(e.target.value)}
+              placeholder="л (опц.)"
+              className="w-24 rounded-lg border-2 border-amber-200 bg-white px-2.5 h-11 text-sm font-bold text-zinc-900 text-right focus:border-amber-500 focus:outline-none"
+            />
+          </div>
+        </div>
+      )}
 
       {/* Сумма */}
       <div className="space-y-1">
@@ -1757,6 +1826,22 @@ function TransactionDetailModal({ tx, onClose }: { tx: any; onClose: () => void 
             <div className="bg-zinc-50 rounded-xl p-3 flex justify-between items-center">
               <span className="text-xs font-bold text-zinc-400 uppercase">Кошелёк</span>
               <span className="font-bold text-zinc-800">{walletName}</span>
+            </div>
+          )}
+
+          {tx.asset && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex justify-between items-center">
+              <span className="text-xs font-bold text-amber-700 uppercase">Машина</span>
+              <span className="font-bold text-amber-900">
+                {[tx.asset.short_name, tx.asset.reg_number].filter(Boolean).join(' · ')}
+              </span>
+            </div>
+          )}
+
+          {tx.fuel_liters != null && Number(tx.fuel_liters) > 0 && (
+            <div className="bg-zinc-50 rounded-xl p-3 flex justify-between items-center">
+              <span className="text-xs font-bold text-zinc-400 uppercase">Литры</span>
+              <span className="font-bold text-zinc-800">{tx.fuel_liters} л</span>
             </div>
           )}
 

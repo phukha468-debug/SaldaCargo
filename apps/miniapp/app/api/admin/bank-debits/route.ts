@@ -75,7 +75,7 @@ export const GET = createMiniappApiHandler(
       // fallback to env inside fetchTBankStatement
     }
 
-    const [bankOps, txsRes, linksRes, catsRes] = await Promise.all([
+    const [bankOps, txsRes, linksRes, catsRes, assetsRes] = await Promise.all([
       isBeforeControlStart
         ? Promise.resolve([])
         : fetchTBankStatement(fromIso, undefined, token, accountNumber, forceRefresh),
@@ -98,11 +98,19 @@ export const GET = createMiniappApiHandler(
         .select('id, name, code, direction')
         .eq('direction', 'expense')
         .order('name', { ascending: true }),
+      supabase
+        .from('assets')
+        .select('id, short_name, reg_number')
+        .eq('organization_id', organizationId)
+        .eq('status', 'active')
+        .order('short_name', { ascending: true }),
     ]);
 
     const txs: DebitMatchTransaction[] = txsRes.data ?? [];
     const links: BankDebitLinkRecord[] = linksRes.error ? [] : (linksRes.data ?? []);
     const categories: Array<{ id: string; name: string; code?: string }> = catsRes.data ?? [];
+    const assets: Array<{ id: string; short_name: string | null; reg_number: string | null }> =
+      assetsRes.data ?? [];
 
     const allStatuses = computeBankDebitStatuses(bankOps, txs, links).filter((s) => {
       const ts = new Date(s.operationDate).getTime();
@@ -143,6 +151,7 @@ export const GET = createMiniappApiHandler(
       unmatched_commissions: unmatchedCommissions,
       candidate_expenses: candidateExpenses,
       categories,
+      assets,
       summary: {
         unmatched_count: unmatchedDebits.length,
         unmatched_total: totalUnmatchedAmount.toFixed(2),

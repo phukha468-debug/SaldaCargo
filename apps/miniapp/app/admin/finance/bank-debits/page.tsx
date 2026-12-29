@@ -30,6 +30,13 @@ interface CandidateExpense {
 interface CategoryOption {
   id: string;
   name: string;
+  code?: string;
+}
+
+interface AssetOption {
+  id: string;
+  short_name: string | null;
+  reg_number: string | null;
 }
 
 interface BankDebitsResponse {
@@ -38,6 +45,7 @@ interface BankDebitsResponse {
   unmatched_commissions: UnmatchedDebit[];
   candidate_expenses: CandidateExpense[];
   categories: CategoryOption[];
+  assets: AssetOption[];
   summary: {
     unmatched_count: number;
     unmatched_total: string;
@@ -50,6 +58,15 @@ interface SplitItem {
   category_id: string;
   description: string;
   amount: string;
+  asset_id: string;
+  fuel_liters: string;
+}
+
+function isFuelCategoryOption(cat: CategoryOption | undefined): boolean {
+  if (!cat) return false;
+  if (cat.code === 'FUEL') return true;
+  const name = cat.name.toLowerCase();
+  return name.includes('гсм') || name.includes('топлив');
 }
 
 function fmtMoney(n: number | string): string {
@@ -121,6 +138,8 @@ export default function MiniappBankDebitsPage() {
         category_id: data?.categories?.[0]?.id || '',
         description: debit.isPersonalWithdrawal ? '' : debit.description.slice(0, 120),
         amount: String(debit.remainingAmount),
+        asset_id: '',
+        fuel_liters: '',
       },
     ]);
   };
@@ -197,14 +216,35 @@ export default function MiniappBankDebitsPage() {
     });
   };
 
+  const missingFuelAsset = useMemo(() => {
+    const cats = data?.categories ?? [];
+    return splitItems.some((it) => {
+      const cat = cats.find((c) => c.id === it.category_id);
+      return isFuelCategoryOption(cat) && !it.asset_id;
+    });
+  }, [splitItems, data?.categories]);
+
   const handleSubmitCreate = () => {
     if (!selectedDebit) return;
+    if (missingFuelAsset) {
+      setToast('Ошибка: для ГСМ выберите машину из парка');
+      setTimeout(() => setToast(null), 3000);
+      return;
+    }
+    const cats = data?.categories ?? [];
     const items = splitItems
-      .map((it) => ({
-        category_id: it.category_id || null,
-        description: it.description.trim() || selectedDebit.description || 'Расход с Р/С',
-        amount: parseFloat(it.amount.replace(',', '.')),
-      }))
+      .map((it) => {
+        const cat = cats.find((c) => c.id === it.category_id);
+        const isFuel = isFuelCategoryOption(cat);
+        const liters = parseFloat(it.fuel_liters.replace(',', '.'));
+        return {
+          category_id: it.category_id || null,
+          description: it.description.trim() || selectedDebit.description || 'Расход с Р/С',
+          amount: parseFloat(it.amount.replace(',', '.')),
+          asset_id: isFuel && it.asset_id ? it.asset_id : null,
+          fuel_liters: isFuel && Number.isFinite(liters) && liters > 0 ? liters : null,
+        };
+      })
       .filter((it) => Number.isFinite(it.amount) && it.amount > 0);
 
     if (items.length === 0) return;
@@ -494,69 +534,115 @@ export default function MiniappBankDebitsPage() {
                       </div>
                     </div>
                   )}
-                  {splitItems.map((it, idx) => (
-                    <div
-                      key={idx}
-                      className="bg-zinc-50 border border-zinc-200 rounded-xl p-2.5 space-y-2"
-                    >
-                      <div className="flex items-center gap-2">
-                        <select
-                          value={it.category_id}
-                          onChange={(e) =>
-                            setSplitItems((prev) =>
-                              prev.map((row, i) =>
-                                i === idx ? { ...row, category_id: e.target.value } : row,
-                              ),
-                            )
-                          }
-                          className="flex-1 min-w-0 text-xs font-semibold bg-white border border-zinc-300 rounded-lg px-2 py-1.5"
-                        >
-                          {(data?.categories ?? []).map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
-                        <input
-                          type="number"
-                          inputMode="decimal"
-                          placeholder="Сумма"
-                          value={it.amount}
-                          onChange={(e) =>
-                            setSplitItems((prev) =>
-                              prev.map((row, i) =>
-                                i === idx ? { ...row, amount: e.target.value } : row,
-                              ),
-                            )
-                          }
-                          className="w-24 text-right text-xs font-black bg-white border border-zinc-300 rounded-lg px-2 py-1.5 tabular-nums"
-                        />
-                        {splitItems.length > 1 && (
-                          <button
-                            onClick={() =>
-                              setSplitItems((prev) => prev.filter((_, i) => i !== idx))
+                  {splitItems.map((it, idx) => {
+                    const selectedCat = (data?.categories ?? []).find(
+                      (c) => c.id === it.category_id,
+                    );
+                    const isFuel = isFuelCategoryOption(selectedCat);
+                    return (
+                      <div
+                        key={idx}
+                        className="bg-zinc-50 border border-zinc-200 rounded-xl p-2.5 space-y-2"
+                      >
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={it.category_id}
+                            onChange={(e) =>
+                              setSplitItems((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx ? { ...row, category_id: e.target.value } : row,
+                                ),
+                              )
                             }
-                            className="text-zinc-400 font-bold text-xs px-1"
+                            className="flex-1 min-w-0 text-xs font-semibold bg-white border border-zinc-300 rounded-lg px-2 py-1.5"
                           >
-                            ✕
-                          </button>
+                            {(data?.categories ?? []).map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            placeholder="Сумма"
+                            value={it.amount}
+                            onChange={(e) =>
+                              setSplitItems((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx ? { ...row, amount: e.target.value } : row,
+                                ),
+                              )
+                            }
+                            className="w-24 text-right text-xs font-black bg-white border border-zinc-300 rounded-lg px-2 py-1.5 tabular-nums"
+                          />
+                          {splitItems.length > 1 && (
+                            <button
+                              onClick={() =>
+                                setSplitItems((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="text-zinc-400 font-bold text-xs px-1"
+                            >
+                              ✕
+                            </button>
+                          )}
+                        </div>
+                        {isFuel && (
+                          <div className="flex items-center gap-2">
+                            <select
+                              value={it.asset_id}
+                              onChange={(e) =>
+                                setSplitItems((prev) =>
+                                  prev.map((row, i) =>
+                                    i === idx ? { ...row, asset_id: e.target.value } : row,
+                                  ),
+                                )
+                              }
+                              className={`flex-1 min-w-0 text-xs font-bold bg-amber-50 border rounded-lg px-2 py-1.5 ${
+                                it.asset_id
+                                  ? 'border-amber-400 text-amber-900'
+                                  : 'border-red-300 text-red-700'
+                              }`}
+                            >
+                              <option value="">Машина из парка * (обязательно)</option>
+                              {(data?.assets ?? []).map((a) => (
+                                <option key={a.id} value={a.id}>
+                                  {[a.short_name, a.reg_number].filter(Boolean).join(' · ') || 'ТС'}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              placeholder="л (опц.)"
+                              value={it.fuel_liters}
+                              onChange={(e) =>
+                                setSplitItems((prev) =>
+                                  prev.map((row, i) =>
+                                    i === idx ? { ...row, fuel_liters: e.target.value } : row,
+                                  ),
+                                )
+                              }
+                              className="w-20 text-right text-xs font-bold bg-white border border-amber-200 rounded-lg px-2 py-1.5 tabular-nums"
+                            />
+                          </div>
                         )}
+                        <input
+                          type="text"
+                          placeholder="Комментарий (например: Налоги, Запчасти...)"
+                          value={it.description}
+                          onChange={(e) =>
+                            setSplitItems((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, description: e.target.value } : row,
+                              ),
+                            )
+                          }
+                          className="w-full text-xs bg-white border border-zinc-300 rounded-lg px-2.5 py-1.5"
+                        />
                       </div>
-                      <input
-                        type="text"
-                        placeholder="Комментарий (например: Налоги, Запчасти...)"
-                        value={it.description}
-                        onChange={(e) =>
-                          setSplitItems((prev) =>
-                            prev.map((row, i) =>
-                              i === idx ? { ...row, description: e.target.value } : row,
-                            ),
-                          )
-                        }
-                        className="w-full text-xs bg-white border border-zinc-300 rounded-lg px-2.5 py-1.5"
-                      />
-                    </div>
-                  ))}
+                    );
+                  })}
 
                   <button
                     onClick={() => {
@@ -570,6 +656,8 @@ export default function MiniappBankDebitsPage() {
                           category_id: data?.categories?.[0]?.id || '',
                           description: '',
                           amount: rem > 0 ? String(rem) : '',
+                          asset_id: '',
+                          fuel_liters: '',
                         },
                       ]);
                     }}
@@ -595,7 +683,9 @@ export default function MiniappBankDebitsPage() {
                   linkMutation.isPending ||
                   (modalTab === 'existing'
                     ? selectedExistingTotal <= 0
-                    : splitTotal <= 0 || (Boolean(exactCandidate) && !forceCreate))
+                    : splitTotal <= 0 ||
+                      missingFuelAsset ||
+                      (Boolean(exactCandidate) && !forceCreate))
                 }
                 className="bg-blue-600 text-white font-bold text-xs px-4 py-2.5 rounded-xl active:scale-95 disabled:opacity-40"
               >

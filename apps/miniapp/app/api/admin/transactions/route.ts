@@ -25,8 +25,25 @@ const createTransactionSchema = z.object({
   description: z.string().max(1000).optional().nullable(),
   payment_method: z.enum(['cash', 'bank_transfer']).optional().default('cash'),
   target_pool: z.enum(['none', 'fuel_cube', 'fuel_card']).optional().default('none'),
+  asset_id: z.string().uuid('Выберите машину').optional().nullable(),
+  fuel_liters: z
+    .union([z.string(), z.number()])
+    .optional()
+    .nullable()
+    .transform((v) => {
+      if (v === undefined || v === null || String(v).trim() === '') return null;
+      const n = parseFloat(String(v).replace(',', '.'));
+      return Number.isFinite(n) && n > 0 ? n : null;
+    }),
   allow_duplicate: z.boolean().optional().default(false),
 });
+
+function isFuelCategory(category: { code?: string | null; name?: string | null } | null): boolean {
+  if (!category) return false;
+  if (category.code === 'FUEL') return true;
+  const name = (category.name || '').toLowerCase();
+  return name.includes('гсм') || name.includes('топлив');
+}
 
 /** GET /api/admin/transactions?date=YYYY-MM-DD — реальные транзакции за день (без дублей Кубика и ТК) */
 export const GET = createMiniappApiHandler(
@@ -43,7 +60,7 @@ export const GET = createMiniappApiHandler(
     let q = supabase
       .from('transactions')
       .select(
-        'id, amount, direction, description, category_id, from_wallet_id, to_wallet_id, trip_id, created_at, lifecycle_status, settlement_status, category:transaction_categories(name, code), to_wallet:wallets!to_wallet_id(name), from_wallet:wallets!from_wallet_id(name), counterparty:counterparties(name), related_user:users!transactions_related_user_id_fkey(name)',
+        'id, amount, direction, description, category_id, from_wallet_id, to_wallet_id, trip_id, asset_id, fuel_liters, created_at, lifecycle_status, settlement_status, category:transaction_categories(name, code), asset:assets(id, short_name, reg_number), to_wallet:wallets!to_wallet_id(name), from_wallet:wallets!from_wallet_id(name), counterparty:counterparties(name), related_user:users!transactions_related_user_id_fkey(name)',
       )
       .eq('organization_id', auth.organizationId)
       .eq('lifecycle_status', 'approved')
@@ -101,6 +118,41 @@ export const POST = createMiniappApiHandler(
         : null;
     const supabase = createAdminClient();
 
+    // Проверка категории ГСМ и привязки к конкретной машине (если это не пополнение Кубика или ТК)
+    const { data: categoryRow } = await supabase
+      .from('transaction_categories')
+      .select('id, code, name')
+      .eq('id', body.category_id)
+      .maybeSingle();
+
+    const isDirectFuelExpense =
+      body.direction === 'expense' && body.target_pool === 'none' && isFuelCategory(categoryRow);
+
+    if (isDirectFuelExpense && !body.asset_id) {
+      return NextResponse.json(
+        { error: 'Для расхода на ГСМ необходимо выбрать машину из парка' },
+        { status: 400 },
+      );
+    }
+
+    let verifiedAssetId: string | null = null;
+    if (body.asset_id) {
+      const { data: assetRow } = await supabase
+        .from('assets')
+        .select('id')
+        .eq('id', body.asset_id)
+        .eq('organization_id', auth.organizationId)
+        .maybeSingle();
+
+      if (!assetRow) {
+        return NextResponse.json(
+          { error: 'Выбранная машина не найдена в вашей организации' },
+          { status: 400 },
+        );
+      }
+      verifiedAssetId = assetRow.id;
+    }
+
     // Антидубль при ручном создании расхода с любого реального кошелька (Р/С, Сейф, Карта, включая пулы ГСМ):
     // блокируем повторную запись на ту же сумму за ±96ч.
     if (
@@ -136,6 +188,8 @@ export const POST = createMiniappApiHandler(
         category_id: body.category_id,
         amount: parsedAmount.toFixed(2),
         description: body.description?.trim() || null,
+        asset_id: body.direction === 'expense' ? verifiedAssetId : null,
+        fuel_liters: body.direction === 'expense' ? body.fuel_liters : null,
         // Для расхода на Кубик / ТК: деньги уходят из реального кошелька (from_wallet_id) И пополняют пул (to_wallet_id)
         to_wallet_id: body.direction === 'income' ? walletId : poolTargetWalletId,
         from_wallet_id: body.direction === 'expense' ? walletId : null,

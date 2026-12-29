@@ -45,6 +45,8 @@ const CreateAndLinkSchema = z.object({
         description: z.string().min(1),
         amount: z.number().positive(),
         target_pool: z.enum(['none', 'fuel_cube', 'fuel_card']).optional(),
+        asset_id: z.string().uuid().optional().nullable(),
+        fuel_liters: z.number().positive().optional().nullable(),
       }),
     )
     .min(1),
@@ -131,6 +133,61 @@ export const POST = createMiniappApiHandler(
       const matchedExistingIds = new Set<string>();
       const prematchedPayrollByIdx = new Map<number, DuplicateExpenseCandidate>();
 
+      // Валидация обязательной привязки машины для прямых расходов на ГСМ и проверка organization_id
+      const categoryIds = Array.from(
+        new Set(body.items.map((it) => it.category_id).filter((id): id is string => Boolean(id))),
+      );
+      const categoryById = new Map<
+        string,
+        { id: string; code: string | null; name: string | null }
+      >();
+      if (categoryIds.length > 0) {
+        const { data: catRows } = await supabase
+          .from('transaction_categories')
+          .select('id, code, name')
+          .in('id', categoryIds);
+        for (const c of catRows ?? []) {
+          categoryById.set(c.id, c);
+        }
+      }
+
+      const assetIdsToCheck = Array.from(
+        new Set(body.items.map((it) => it.asset_id).filter((id): id is string => Boolean(id))),
+      );
+      const validAssetIds = new Set<string>();
+      if (assetIdsToCheck.length > 0) {
+        const { data: assetRows } = await supabase
+          .from('assets')
+          .select('id')
+          .eq('organization_id', organizationId)
+          .in('id', assetIdsToCheck);
+        for (const a of assetRows ?? []) {
+          validAssetIds.add(a.id);
+        }
+        for (const id of assetIdsToCheck) {
+          if (!validAssetIds.has(id)) {
+            return NextResponse.json(
+              { error: 'Выбранная машина не найдена в вашей организации' },
+              { status: 400 },
+            );
+          }
+        }
+      }
+
+      for (const item of body.items) {
+        const hasTargetPool = item.target_pool === 'fuel_cube' || item.target_pool === 'fuel_card';
+        const cat = item.category_id ? categoryById.get(item.category_id) : null;
+        const catName = (cat?.name || '').toLowerCase();
+        const isFuelCat =
+          cat?.code === 'FUEL' || catName.includes('гсм') || catName.includes('топлив');
+        if (isFuelCat && !hasTargetPool && !item.asset_id) {
+          return NextResponse.json(
+            { error: 'Для расхода на ГСМ необходимо выбрать конкретную машину из парка' },
+            { status: 400 },
+          );
+        }
+      }
+
       for (let i = 0; i < body.items.length; i++) {
         const item = body.items[i]!;
         const hasTargetPool = item.target_pool === 'fuel_cube' || item.target_pool === 'fuel_card';
@@ -196,6 +253,8 @@ export const POST = createMiniappApiHandler(
               category_id: item.category_id || DEFAULT_OTHER_EXPENSE_CAT,
               from_wallet_id: bankWalletId,
               to_wallet_id: targetPoolWallet,
+              asset_id: item.asset_id ?? null,
+              fuel_liters: item.fuel_liters ?? null,
               description: item.description.trim(),
               lifecycle_status: 'approved',
               settlement_status: 'completed',

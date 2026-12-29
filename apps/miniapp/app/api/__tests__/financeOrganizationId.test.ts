@@ -193,6 +193,84 @@ describe('MiniApp Finance API routes — organization_id & business logic', () =
     expect(insertedRows).toHaveLength(0);
   });
 
+  it('POST /api/admin/transactions requires asset_id for direct FUEL expense', async () => {
+    tableHandlers.transaction_categories = () => ({
+      data: { id: TEST_CAT_OTHER, code: 'FUEL', name: 'ГСМ / Топливо' },
+      error: null,
+    });
+    const { POST } = await import('@/app/api/admin/transactions/route');
+    const res = await POST(
+      jsonReq('http://localhost/api/admin/transactions', 'POST', {
+        direction: 'expense',
+        category_id: TEST_CAT_OTHER,
+        amount: '5000',
+        payment_method: 'bank_transfer',
+        target_pool: 'none',
+        description: 'Т-АВТО топливо',
+      }),
+    );
+
+    expect(res.status).toBe(400);
+    expect(insertedRows).toHaveLength(0);
+  });
+
+  it('POST /api/admin/transactions accepts direct FUEL expense with valid asset_id and optional fuel_liters', async () => {
+    const TEST_ASSET_ID = '44444444-4444-4444-8444-444444444444';
+    tableHandlers.transaction_categories = () => ({
+      data: { id: TEST_CAT_OTHER, code: 'FUEL', name: 'ГСМ / Топливо' },
+      error: null,
+    });
+    tableHandlers.assets = () => ({
+      data: { id: TEST_ASSET_ID },
+      error: null,
+    });
+    const { POST } = await import('@/app/api/admin/transactions/route');
+    const res = await POST(
+      jsonReq('http://localhost/api/admin/transactions', 'POST', {
+        direction: 'expense',
+        category_id: TEST_CAT_OTHER,
+        amount: '5000',
+        payment_method: 'bank_transfer',
+        target_pool: 'none',
+        asset_id: TEST_ASSET_ID,
+        fuel_liters: '75.5',
+        description: 'Т-АВТО топливо',
+      }),
+    );
+
+    expect(res.status).toBe(201);
+    const txInsert = insertedRows.find((r) => r.table === 'transactions');
+    expect(txInsert).toBeDefined();
+    expect(txInsert!.payload.asset_id).toBe(TEST_ASSET_ID);
+    expect(txInsert!.payload.fuel_liters).toBe(75.5);
+  });
+
+  it('POST /api/admin/transactions rejects FUEL expense with asset_id from another organization', async () => {
+    const OTHER_ORG_ASSET_ID = '55555555-5555-4555-8555-555555555555';
+    tableHandlers.transaction_categories = () => ({
+      data: { id: TEST_CAT_OTHER, code: 'FUEL', name: 'ГСМ / Топливо' },
+      error: null,
+    });
+    tableHandlers.assets = () => ({
+      data: null,
+      error: null,
+    });
+    const { POST } = await import('@/app/api/admin/transactions/route');
+    const res = await POST(
+      jsonReq('http://localhost/api/admin/transactions', 'POST', {
+        direction: 'expense',
+        category_id: TEST_CAT_OTHER,
+        amount: '5000',
+        payment_method: 'bank_transfer',
+        target_pool: 'none',
+        asset_id: OTHER_ORG_ASSET_ID,
+      }),
+    );
+
+    expect(res.status).toBe(400);
+    expect(insertedRows).toHaveLength(0);
+  });
+
   it('POST /api/admin/cash-collections sets organization_id on cash_collections and transactions', async () => {
     tableHandlers = {
       transaction_categories: () => ({ data: { id: 'cat-cash-collect' }, error: null }),
