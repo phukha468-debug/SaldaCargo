@@ -1262,7 +1262,7 @@ export function checkOdometerRequirement(
 
 /**
  * Максимально допустимый прирост одометра за один рейс/смену:
- * - Все Газели: максимум +1 000 км
+ * - Все Газели: максимум +5 000 км
  * - Валдаи и другие грузовики: максимум +5 000 км
  */
 export function getMaxOdometerDelta(
@@ -1277,7 +1277,7 @@ export function getMaxOdometerDelta(
     | undefined,
 ): number {
   if (isGazelleAsset(asset)) {
-    return 1000;
+    return 5000;
   }
   return 5000;
 }
@@ -1293,7 +1293,7 @@ export type OdometerValidationResult = {
  * Валидация показаний одометра при завершении рейса.
  * Защищает от случайных опечаток (например, лишний ноль) и нереального пробега:
  * 1. Конечный одометр не может быть меньше начального.
- * 2. Для Газелей: прирост пробега от предыдущего не более 1 000 км.
+ * 2. Для Газелей: прирост пробега от предыдущего не более 5 000 км.
  * 3. Для Валдаев и грузовиков: прирост пробега от предыдущего не более 5 000 км.
  * 4. Абсолютный предел: одометр не может превышать 999 999 км.
  */
@@ -1341,7 +1341,7 @@ export function validateTripOdometer(
 
   if (start > 0) {
     const isGazelle = isGazelleAsset(asset);
-    const maxDelta = isGazelle ? 1000 : 5000;
+    const maxDelta = isGazelle ? 5000 : 5000;
     const vehicleTypeTitle = isGazelle ? 'Газелей' : 'Валдаев';
     const delta = end - start;
 
