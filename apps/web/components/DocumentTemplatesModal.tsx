@@ -314,11 +314,11 @@ export function DocumentTemplatesModal({
 
                       <div className="flex items-center gap-2 flex-shrink-0">
                         <a
-                          href={`/api/orders/blank/docs/waybill-4c?empty=1`}
+                          href={`/api/orders/blank/docs/waybill-4c?template=${encodeURIComponent(t.id)}`}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="px-2.5 py-1 bg-white hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg border border-slate-300 shadow-2xs transition"
-                          title="Открыть бланк и применить шаблон"
+                          title="Открыть бланк с этим шаблоном"
                         >
                           📄 Бланк
                         </a>
@@ -399,11 +399,11 @@ export function DocumentTemplatesModal({
 
                       <div className="flex items-center gap-2 flex-shrink-0">
                         <a
-                          href={`/api/orders/blank/docs/tn-pdf?empty=1`}
+                          href={`/api/orders/blank/docs/tn-pdf?template=${encodeURIComponent(t.id)}`}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="px-2.5 py-1 bg-white hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg border border-slate-300 shadow-2xs transition"
-                          title="Открыть бланк ТН"
+                          title="Открыть бланк ТН с этим шаблоном"
                         >
                           📄 Бланк
                         </a>

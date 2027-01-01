@@ -76,6 +76,10 @@ export async function GET(req: Request) {
         fields: settings.fields || {},
       };
 
+      if (templates[normName]) {
+        continue;
+      }
+
       templates[normName] = item;
       list.push(item);
     }
@@ -111,14 +115,15 @@ export async function POST(req: Request) {
 
     const supabase = createAdminClient();
 
-    // Проверяем существующий шаблон по ID или точному названию
+    // Проверяем существующий шаблон по ID или названию (безопасно при наличии дублей)
     let existingId = body.id || null;
     if (!existingId) {
-      const { data: existing } = await (supabase.from('order_presets') as any)
+      const { data: existingRows } = await (supabase.from('order_presets') as any)
         .select('id')
         .or(`title.eq.${presetTitle},title.eq.${prefix} ${rawName}`)
-        .maybeSingle();
-      if (existing?.id) existingId = existing.id;
+        .order('updated_at', { ascending: false })
+        .limit(1);
+      if (existingRows?.[0]?.id) existingId = existingRows[0].id;
     }
 
     const payload = {

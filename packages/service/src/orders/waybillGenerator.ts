@@ -1771,6 +1771,18 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
             } catch (e) {}
           }
           renderTemplateSelector();
+          try {
+            const tplParam = new URLSearchParams(window.location.search).get('template');
+            if (tplParam) {
+              const normParam = normalizeReg(tplParam);
+              const matchedKey = Object.keys(vehicleTemplates).find(
+                k => k === normParam || String(vehicleTemplates[k]?.id || '') === tplParam
+              );
+              if (matchedKey) {
+                applyTemplate(matchedKey);
+              }
+            }
+          } catch (e) {}
         })
         .catch(() => {
           try {
@@ -1782,6 +1794,18 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
             console.warn('LocalStorage templates error:', e);
           }
           renderTemplateSelector();
+          try {
+            const tplParam = new URLSearchParams(window.location.search).get('template');
+            if (tplParam) {
+              const normParam = normalizeReg(tplParam);
+              const matchedKey = Object.keys(vehicleTemplates).find(
+                k => k === normParam || String(vehicleTemplates[k]?.id || '') === tplParam
+              );
+              if (matchedKey) {
+                applyTemplate(matchedKey);
+              }
+            }
+          } catch (e) {}
         });
     }
 
@@ -2040,16 +2064,22 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
       renderModalTemplatesList();
       showToast('⏳ Сохранение шаблона \"' + vehicleReg + '\"...');
 
-      // Сохраняем в базу через API
-      fetch('/api/waybill-templates', {
+      // Сохраняем в базу через единый API (без двойного POST и гонки вставок)
+      fetch('/api/document-templates', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ vehicle_reg: vehicleReg, fields: templateFields })
+        body: JSON.stringify({ name: vehicleReg, type: 'waybill', fields: templateFields })
       })
       .then(r => r.json())
       .then(res => {
-        if (res.error) showToast('Ошибка сохранения: ' + res.error, false);
-        else showToast('✅ Шаблон для автомобиля \"' + vehicleReg + '\" успешно сохранен!');
+        if (res.error) {
+          showToast('Ошибка сохранения: ' + res.error, false);
+        } else {
+          if (res.id && vehicleTemplates[vehicleReg]) {
+            vehicleTemplates[vehicleReg].id = res.id;
+          }
+          showToast('✅ Шаблон для автомобиля \"' + vehicleReg + '\" успешно сохранен!');
+        }
         renderTemplateSelector();
         renderModalTemplatesList();
       })
@@ -2059,12 +2089,6 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
         renderTemplateSelector();
         renderModalTemplatesList();
       });
-
-      fetch('/api/document-templates', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: vehicleReg, type: 'waybill', fields: templateFields })
-      }).catch(() => {});
     }
 
     function clearAllFields() {

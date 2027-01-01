@@ -24,7 +24,7 @@ export async function GET() {
       const settings = p.carrier_settings || {};
       const rawReg = settings.vehicle_reg || p.title.replace(/^\[ПЛ\]\s*/, '').trim();
       const normReg = normalizePlate(rawReg);
-      if (normReg && settings.fields) {
+      if (normReg && settings.fields && !templates[normReg]) {
         templates[normReg] = {
           id: p.id,
           name: normReg,
@@ -57,11 +57,13 @@ export async function POST(req: Request) {
     const supabase = createAdminClient();
     const presetTitle = `[ПЛ] ${vehicleReg}`;
 
-    // Проверяем существующий шаблон в order_presets
-    const { data: existing } = await (supabase.from('order_presets') as any)
+    // Проверяем существующий шаблон в order_presets (безопасно при наличии дублей)
+    const { data: existingRows } = await (supabase.from('order_presets') as any)
       .select('id')
       .or(`title.eq.${presetTitle},title.eq.[ПЛ] ${rawReg}`)
-      .maybeSingle();
+      .order('updated_at', { ascending: false })
+      .limit(1);
+    const existing = existingRows?.[0] || null;
 
     const payload = {
       title: presetTitle,

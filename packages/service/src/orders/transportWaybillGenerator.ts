@@ -1664,6 +1664,17 @@ export function generateTransportWaybillHtml(
             } catch (e) {}
           }
           renderTnTemplateSelector();
+          try {
+            const tplParam = new URLSearchParams(window.location.search).get('template');
+            if (tplParam) {
+              const matchedKey = Object.keys(tnTemplates).find(
+                k => k === tplParam || String(tnTemplates[k]?.id || '') === tplParam
+              );
+              if (matchedKey) {
+                applyTnTemplate(matchedKey);
+              }
+            }
+          } catch (e) {}
         })
         .catch(() => {
           try {
@@ -1671,6 +1682,17 @@ export function generateTransportWaybillHtml(
             if (local) tnTemplates = JSON.parse(local) || {};
           } catch (e) {}
           renderTnTemplateSelector();
+          try {
+            const tplParam = new URLSearchParams(window.location.search).get('template');
+            if (tplParam) {
+              const matchedKey = Object.keys(tnTemplates).find(
+                k => k === tplParam || String(tnTemplates[k]?.id || '') === tplParam
+              );
+              if (matchedKey) {
+                applyTnTemplate(matchedKey);
+              }
+            }
+          } catch (e) {}
         });
     }
 
