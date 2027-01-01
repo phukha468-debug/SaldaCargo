@@ -506,14 +506,14 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
     /* СТРАНИЦА А4 АЛЬБОМНАЯ (СТРОГО 1 ЛИСТ) */
     .pl-page {
       width: 297mm;
-      height: 190mm;
-      max-height: 190mm;
+      min-height: 190mm;
+      height: auto;
       margin: 0 auto;
       background: #fff;
-      padding: 4mm 8mm 4mm 8mm;
+      padding: 4mm 8mm 6mm 8mm;
       box-shadow: 0 8px 25px rgba(0, 0, 0, 0.35);
       position: relative;
-      overflow: hidden;
+      overflow: visible;
       box-sizing: border-box;
     }
 
@@ -1432,7 +1432,7 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
     </div>
 
     <!-- 4. НИЖНИЙ БЛОК: 3 ОСМЫСЛЕННЫХ БЛОКА С ОТСТУПАМИ СО ВСЕХ СТОРОН (ЛЕВЫЙ: ДИСПЕТЧЕР/МЕДИК | ЦЕНТРАЛЬНЫЙ: МЕХАНИК/ВОЗВРАЩЕНИЕ | ПРАВЫЙ: ОТМЕТКИ ОРГАНИЗАЦИИ) -->
-    <div style="display: flex; justify-content: space-between; gap: 7mm; height: 38mm; font-size: 6.5pt; line-height: 1.2; margin-top: 2.5mm; padding: 0 1mm;">
+    <div style="display: flex; justify-content: space-between; gap: 7mm; min-height: 38mm; font-size: 6.5pt; line-height: 1.2; margin-top: 2.5mm; padding: 0 1mm 2mm 1mm;">
       
       <!-- ================= БЛОК 1: ДИСПЕТЧЕР И МЕДИК (Скриншот 1) (~31% ~ 85 мм) ================= -->
       <div style="width: 31%; display: flex; flex-direction: column; justify-content: space-between;">
