@@ -137,7 +137,7 @@ export function getMissingRequiredWaybillFields(
 
 export function generateTransportWaybillHtml(
   data: TransportWaybillData,
-  options?: { isEmpty?: boolean },
+  options?: { isEmpty?: boolean; initialFields?: Record<string, string> },
 ): string {
   const contractInfo = `${data.client.contractName || 'Договор'} № ${data.client.contractNumber || '10676'} от ${data.client.contractDate || '01.08.2012'}`;
   const totalCost = data.finance.totalPrice || data.finance.priceWithoutVat;
@@ -264,6 +264,15 @@ export function generateTransportWaybillHtml(
       : `Индивидуальный предприниматель, ${data.orderDate} г.`,
     shipperPower: '&nbsp;',
   };
+
+  if (options?.initialFields) {
+    for (const [k, val] of Object.entries(options.initialFields)) {
+      if (k in initialValues) {
+        (initialValues as Record<string, string>)[k] =
+          val && String(val).trim() !== '' ? String(val) : '&nbsp;';
+      }
+    }
+  }
 
   const defaultDataJson = JSON.stringify({
     orderDate: data.orderDate,

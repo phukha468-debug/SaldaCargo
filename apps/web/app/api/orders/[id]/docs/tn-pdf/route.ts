@@ -8,7 +8,25 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const { id } = await params;
     const { searchParams } = new URL(req.url);
     const isEmpty = searchParams.get('empty') === '1' || searchParams.get('empty') === 'true';
+    const templateParam = searchParams.get('template')?.trim() || '';
     const supabase = createAdminClient();
+
+    let explicitTemplateFields: Record<string, string> | undefined;
+    if (templateParam) {
+      const { data: tplPresets } = await (supabase.from('order_presets') as any)
+        .select('id, title, carrier_settings, updated_at')
+        .eq('is_active', true)
+        .ilike('title', '[ТН]%')
+        .order('updated_at', { ascending: false });
+      const matchedTpl = (tplPresets || []).find((p: any) => {
+        if (String(p.id) === templateParam) return true;
+        const rawName = p.carrier_settings?.name || p.title?.replace(/^\[ТН\]\s*/, '').trim();
+        return String(rawName).trim() === templateParam;
+      });
+      if (matchedTpl?.carrier_settings?.fields) {
+        explicitTemplateFields = matchedTpl.carrier_settings.fields;
+      }
+    }
 
     let order: any = null;
 
@@ -138,7 +156,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
           vatRate: order.vat_rate || 'без НДС',
         },
       },
-      { isEmpty },
+      { isEmpty: explicitTemplateFields ? false : isEmpty, initialFields: explicitTemplateFields },
     );
 
     return new Response(html, {

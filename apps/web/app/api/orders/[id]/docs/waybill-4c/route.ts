@@ -17,6 +17,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const { id } = await params;
     const { searchParams } = new URL(req.url);
     const isEmpty = searchParams.get('empty') === '1' || searchParams.get('empty') === 'true';
+    const templateParam = searchParams.get('template')?.trim() || '';
 
     const supabase = createAdminClient();
 
@@ -81,7 +82,25 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 
     const normVehiclePlate = normalizePlate(order.vehicle?.reg_number);
     let vehicleTemplateFields: Record<string, string> = {};
-    if (normVehiclePlate && order.id !== 'blank') {
+    let explicitTemplateFields: Record<string, string> | undefined;
+
+    if (templateParam) {
+      const { data: tplPresets } = await (supabase.from('order_presets') as any)
+        .select('id, title, carrier_settings, updated_at')
+        .eq('is_active', true)
+        .ilike('title', '[ПЛ]%')
+        .order('updated_at', { ascending: false });
+      const normTplParam = normalizePlate(templateParam);
+      const matchedTpl = (tplPresets || []).find((p: any) => {
+        if (String(p.id) === templateParam) return true;
+        const rawReg = p.carrier_settings?.vehicle_reg || p.title?.replace(/^\[ПЛ\]\s*/, '').trim();
+        return normalizePlate(rawReg) === normTplParam;
+      });
+      if (matchedTpl?.carrier_settings?.fields) {
+        explicitTemplateFields = matchedTpl.carrier_settings.fields;
+        vehicleTemplateFields = matchedTpl.carrier_settings.fields;
+      }
+    } else if (normVehiclePlate && order.id !== 'blank') {
       let presetQuery = (supabase.from('order_presets') as any)
         .select('title, carrier_settings, updated_at')
         .eq('is_active', true)
@@ -206,7 +225,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
           accountantFio: 'Нигамедьянов А.С.',
         },
       },
-      { isEmpty },
+      { isEmpty: explicitTemplateFields ? false : isEmpty, initialFields: explicitTemplateFields },
     );
 
     return new Response(html, {

@@ -210,7 +210,10 @@ export function getMissingRequiredWaybill4cFields(
   return WAYBILL_4C_REQUIRED_FIELDS.filter((item) => !isWaybill4cFieldFilled(fields[item.field]));
 }
 
-export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: boolean }): string {
+export function generateWaybill4cHtml(
+  data: WaybillData,
+  options?: { isEmpty?: boolean; initialFields?: Record<string, string> },
+): string {
   const isInitiallyEmpty = options?.isEmpty ?? false;
 
   const dateParts = parseDateParts(data.date);
@@ -412,12 +415,22 @@ export function generateWaybill4cHtml(data: WaybillData, options?: { isEmpty?: b
     note5: '',
   };
 
+  const fieldsToRender: Record<string, string> = options?.initialFields
+    ? {
+        ...Object.fromEntries(Object.keys(defaultFields).map((k) => [k, ''])),
+        ...options.initialFields,
+        docDay: defaultFields.docDay ?? '',
+        docMonth: defaultFields.docMonth ?? '',
+        docYear: defaultFields.docYear ?? '',
+      }
+    : defaultFields;
+
   const v = (key: string): string => {
     if (isInitiallyEmpty) return '';
-    return defaultFields[key] || '';
+    return fieldsToRender[key] || '';
   };
 
-  const defaultDataJson = JSON.stringify(defaultFields);
+  const defaultDataJson = JSON.stringify(fieldsToRender);
 
   return `<!DOCTYPE html>
 <html lang="ru">
