@@ -1465,6 +1465,9 @@ function AddTransactionForm({
   const [assetId, setAssetId] = useState('');
   const [fuelLiters, setFuelLiters] = useState('');
   const [description, setDescription] = useState('');
+  const [isTransitSplit, setIsTransitSplit] = useState(false);
+  const [transitAmount, setTransitAmount] = useState('');
+  const [isTransitExpense, setIsTransitExpense] = useState(false);
   const [error, setError] = useState('');
 
   const { data: dynamicExpenseCats } = useQuery<Array<{ id: string; name: string; code: string }>>({
@@ -1502,33 +1505,63 @@ function AddTransactionForm({
         selectedCatName.includes('топлив')),
     );
 
-  const mutation = useMutation({
-    mutationFn: () =>
-      fetch('/api/admin/transactions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          direction,
-          category_id: categoryId,
-          amount,
-          payment_method: paymentMethod,
-          target_pool: direction === 'expense' ? targetPool : 'none',
-          asset_id: isFuelExpense ? assetId || null : null,
-          fuel_liters: isFuelExpense && fuelLiters.trim() ? fuelLiters.trim() : null,
-          description,
-        }),
-      }).then(async (r) => {
-        const data = await r.json();
-        if (!r.ok) throw new Error(data.error ?? 'Ошибка');
-        return data;
+  const toKopecks = (val: string): number => {
+    const num = Number(val.replace(/\s+/g, '').replace(',', '.'));
+    return Number.isFinite(num) ? Math.round(num * 100) : 0;
+  };
+  const totalK = toKopecks(amount);
+  const transitK = isTransitSplit ? toKopecks(transitAmount) : 0;
+  const ownIncomeK = Math.max(0, totalK - transitK);
+
+  const postTx = async (txAmount: string, txDesc: string) => {
+    const r = await fetch('/api/admin/transactions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        direction,
+        category_id: categoryId,
+        amount: txAmount,
+        payment_method: paymentMethod,
+        target_pool: direction === 'expense' ? targetPool : 'none',
+        asset_id: isFuelExpense ? assetId || null : null,
+        fuel_liters: isFuelExpense && fuelLiters.trim() ? fuelLiters.trim() : null,
+        description: txDesc,
       }),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error ?? 'Ошибка');
+    return data;
+  };
+
+  const mutation = useMutation({
+    mutationFn: async () => {
+      const baseDesc = description.trim();
+      if (direction === 'income' && isTransitSplit && transitK > 0) {
+        const transitDesc = baseDesc.toLowerCase().includes('[транзит]')
+          ? baseDesc
+          : `${baseDesc || 'Поступление'} [транзит]`;
+        if (ownIncomeK > 0) {
+          await postTx((ownIncomeK / 100).toFixed(2), baseDesc || 'Поступление');
+        }
+        return postTx((transitK / 100).toFixed(2), transitDesc);
+      }
+      const finalDesc =
+        direction === 'expense' && isTransitExpense && !baseDesc.toLowerCase().includes('[транзит]')
+          ? `${baseDesc || 'Выплата'} [транзит]`
+          : description;
+      return postTx(amount, finalDesc);
+    },
     onSuccess,
     onError: (e: Error) => setError(e.message),
   });
 
   const handleSubmit = () => {
     if (!categoryId) return setError('Выберите категорию');
-    if (!amount || parseFloat(amount) <= 0) return setError('Введите сумму');
+    if (!amount || totalK <= 0) return setError('Введите сумму');
+    if (direction === 'income' && isTransitSplit) {
+      if (transitK <= 0) return setError('Укажите сумму транзита');
+      if (transitK > totalK) return setError('Транзит не может быть больше общей суммы');
+    }
     if (isFuelExpense && !assetId) {
       return setError('Выберите машину из парка для списания ГСМ');
     }
@@ -1721,6 +1754,49 @@ function AddTransactionForm({
           className="w-full rounded-lg border-2 border-zinc-200 px-4 h-12 text-sm font-bold text-zinc-900 focus:border-orange-500 focus:outline-none"
         />
       </div>
+
+      {/* Компактный режим транзита (чужие деньги / перевозка без прибыли компании) */}
+      {direction === 'income' ? (
+        <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isTransitSplit}
+                onChange={(e) => setIsTransitSplit(e.target.checked)}
+                className="w-4 h-4 accent-orange-500"
+              />
+              <span>Часть суммы — транзит</span>
+            </label>
+            {isTransitSplit && (
+              <input
+                type="number"
+                inputMode="decimal"
+                value={transitAmount}
+                onChange={(e) => setTransitAmount(e.target.value)}
+                placeholder="Транзит ₽"
+                className="w-28 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-right text-slate-900"
+              />
+            )}
+          </div>
+          {isTransitSplit && totalK > 0 && transitK > 0 && transitK <= totalK && (
+            <p className="text-[11px] font-bold text-slate-600">
+              Доход: {(ownIncomeK / 100).toLocaleString('ru-RU')} ₽ · Транзит:{' '}
+              {(transitK / 100).toLocaleString('ru-RU')} ₽
+            </p>
+          )}
+        </div>
+      ) : (
+        <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={isTransitExpense}
+            onChange={(e) => setIsTransitExpense(e.target.checked)}
+            className="w-4 h-4 accent-orange-500"
+          />
+          <span>Выплата транзита [транзит] (не в расходы компании)</span>
+        </label>
+      )}
 
       {error && <p className="text-red-600 text-xs font-bold uppercase">{error}</p>}
 

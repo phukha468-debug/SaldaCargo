@@ -64,6 +64,24 @@ export const OrganizationFinanceCategoriesSchema = z
   })
   .default({});
 
+const expenseKeywordListSchema = z.array(z.string().trim().min(1).max(80)).max(50).default([]);
+
+export const OrganizationExpenseKeywordRulesSchema = z
+  .object({
+    fuel: expenseKeywordListSchema,
+    payroll_linear: expenseKeywordListSchema,
+    payroll_office: expenseKeywordListSchema,
+    parts_repair: expenseKeywordListSchema,
+    loans_leasing: expenseKeywordListSchema,
+    tax: expenseKeywordListSchema,
+    advertising: expenseKeywordListSchema,
+    rent_office: expenseKeywordListSchema,
+    bank_commission: expenseKeywordListSchema,
+  })
+  .default({});
+
+export type OrganizationExpenseKeywordRules = z.infer<typeof OrganizationExpenseKeywordRulesSchema>;
+
 export const OrganizationFinanceSettingsSchema = z
   .object({
     wallets: OrganizationFinanceWalletsSchema,
@@ -72,6 +90,11 @@ export const OrganizationFinanceSettingsSchema = z
     diesel_fuel_price_per_liter: z.number().positive().default(82),
     default_safe_cash_base: z.number().min(0).default(0),
     default_fuel_card_base: z.number().min(0).default(0),
+    closed_through_date: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата закрытия периода должна быть в формате YYYY-MM-DD')
+      .optional(),
+    expense_keyword_rules: OrganizationExpenseKeywordRulesSchema,
   })
   .default({});
 

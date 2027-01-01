@@ -18,6 +18,7 @@ type ExpenseTx = {
   description: string | null;
   created_at: string;
   category: { name: string; code: string } | null;
+  expense_group?: string | null;
 };
 
 type IncomeTx = {
@@ -54,6 +55,18 @@ function shortDate(dateStr: string) {
 function n(s: string | null | undefined) {
   return parseFloat(s ?? '0') || 0;
 }
+// Сложение денежных сумм строго в целых копейках (без ошибок float).
+function toKopecks(s: string | number | null | undefined): number {
+  if (typeof s === 'number') return Number.isFinite(s) ? Math.round(s * 100) : 0;
+  const cleaned = String(s ?? '0')
+    .replace(/\s+/g, '')
+    .replace(',', '.');
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? Math.round(num * 100) : 0;
+}
+function fromKopecks(k: number): number {
+  return k / 100;
+}
 function rub(amount: number) {
   return amount.toLocaleString('ru-RU') + ' ₽';
 }
@@ -65,90 +78,37 @@ type ExpenseGroup = {
   name: string;
   color: string;
   fixed: boolean;
-  match: (tx: {
-    category?: { name: string; code: string } | null;
-    description?: string | null;
-  }) => boolean;
 };
 
+// Единый справочник отображения групп расходов; классификация выполняется на сервере
+// в packages/service/src/finance/poolClassification.ts (с учётом правил организации из БД).
 const EXPENSE_GROUPS: ExpenseGroup[] = [
+  { id: 'fuel', name: 'ГСМ и Топливо', color: '#10b981', fixed: false },
   {
-    id: 'salary',
-    name: 'Зарплата',
+    id: 'payroll_linear',
+    name: 'ФОТ Линейный',
     color: '#3b82f6',
-    fixed: true,
-    match: (tx) =>
-      ['зарплат', 'фот', 'аванс', 'payroll', 'зп ', 'оплата труд'].some((kw) =>
-        `${tx.category?.name ?? ''} ${tx.description ?? ''}`.toLowerCase().includes(kw),
-      ),
-  },
-  {
-    id: 'fuel',
-    name: 'ГСМ',
-    color: '#10b981',
-    fixed: true,
-    match: (tx) =>
-      ['гсм', 'дерябин', 'опти', 'топлив', 'бензин', 'дизель'].some((kw) =>
-        `${tx.category?.name ?? ''} ${tx.description ?? ''}`.toLowerCase().includes(kw),
-      ),
-  },
-  {
-    id: 'parts',
-    name: 'Запчасти',
-    color: '#f59e0b',
-    fixed: true,
-    match: (tx) =>
-      ['запчаст', 'ромашин', 'новиков', 'деталь', 'фильтр', 'масл'].some((kw) =>
-        `${tx.category?.name ?? ''} ${tx.description ?? ''}`.toLowerCase().includes(kw),
-      ),
-  },
-  {
-    id: 'repair',
-    name: 'Ремонт',
-    color: '#ef4444',
     fixed: false,
-    match: (tx) =>
-      ['ремонт'].some((kw) =>
-        `${tx.category?.name ?? ''} ${tx.description ?? ''}`.toLowerCase().includes(kw),
-      ),
   },
-  {
-    id: 'credit',
-    name: 'Кредиты / Лизинг',
-    color: '#8b5cf6',
-    fixed: true,
-    match: (tx) =>
-      ['кредит', 'лизинг'].some((kw) =>
-        `${tx.category?.name ?? ''} ${tx.description ?? ''}`.toLowerCase().includes(kw),
-      ),
-  },
-  {
-    id: 'tax',
-    name: 'Налоги',
-    color: '#14b8a6',
-    fixed: true,
-    match: (tx) =>
-      ['налог', 'страхов'].some((kw) =>
-        `${tx.category?.name ?? ''} ${tx.description ?? ''}`.toLowerCase().includes(kw),
-      ),
-  },
-  {
-    id: 'other',
-    name: 'Прочие расходы',
-    color: '#64748b',
-    fixed: false,
-    match: () => true,
-  },
+  { id: 'parts_repair', name: 'Запчасти и ремонт', color: '#f59e0b', fixed: false },
+  { id: 'payroll_office', name: 'ФОТ Офиса', color: '#2563eb', fixed: true },
+  { id: 'loans_leasing', name: 'Кредиты / Лизинг', color: '#8b5cf6', fixed: true },
+  { id: 'tax', name: 'Налоги и взносы', color: '#14b8a6', fixed: true },
+  { id: 'advertising', name: 'Реклама и маркетинг', color: '#ec4899', fixed: true },
+  { id: 'rent_office', name: 'Аренда, связь и IT', color: '#6366f1', fixed: true },
+  { id: 'bank_commission', name: 'Банковские комиссии', color: '#0ea5e9', fixed: true },
+  { id: 'other', name: 'Прочие расходы', color: '#64748b', fixed: true },
 ];
 
-function getExpenseGroup(tx: {
-  category?: { name: string; code: string } | null;
-  description?: string | null;
-}): ExpenseGroup {
-  for (const group of EXPENSE_GROUPS) {
-    if (group.id !== 'other' && group.match(tx)) return group;
+const EXPENSE_GROUP_MAP = new Map(EXPENSE_GROUPS.map((g) => [g.id, g]));
+const FALLBACK_EXPENSE_GROUP = EXPENSE_GROUP_MAP.get('other')!;
+
+function getExpenseGroup(tx: { expense_group?: string | null }): ExpenseGroup {
+  if (tx.expense_group) {
+    const matched = EXPENSE_GROUP_MAP.get(tx.expense_group);
+    if (matched) return matched;
   }
-  return EXPENSE_GROUPS.find((g) => g.id === 'other')!;
+  return FALLBACK_EXPENSE_GROUP;
 }
 
 // ── Shared visual atoms ────────────────────────────────────────────────────
@@ -429,6 +389,7 @@ type TxLike = {
   id: string;
   category?: { name: string; code: string } | null;
   description?: string | null;
+  expense_group?: string | null;
 };
 
 const EXPENSE_CHIPS: {
@@ -541,9 +502,12 @@ function ExpensesPanel() {
   });
 
   const txList = data?.transactions ?? [];
-  const tripRevenue = n(data?.revenue);
-  const manualIncome = (data?.income_transactions ?? []).reduce((s, t) => s + n(t.amount), 0);
-  const allIncome = tripRevenue + manualIncome;
+  const tripRevenueK = toKopecks(data?.revenue);
+  const manualIncomeK = (data?.income_transactions ?? []).reduce(
+    (s, t) => s + toKopecks(t.amount),
+    0,
+  );
+  const allIncome = fromKopecks(tripRevenueK + manualIncomeK);
 
   const allTimeline = [...txList];
 
@@ -558,23 +522,28 @@ function ExpensesPanel() {
     return true;
   });
 
-  // Build expense structure using predefined groups
-  const groupMap = new Map<string, { group: ExpenseGroup; total: number }>();
+  // Build expense structure using predefined groups (strictly in kopecks)
+  const groupMap = new Map<string, { group: ExpenseGroup; totalK: number }>();
   periodItems.forEach((tx) => {
     const group = getExpenseGroup(tx);
-    if (!groupMap.has(group.id)) groupMap.set(group.id, { group, total: 0 });
-    groupMap.get(group.id)!.total += n(tx.amount);
+    if (!groupMap.has(group.id)) groupMap.set(group.id, { group, totalK: 0 });
+    groupMap.get(group.id)!.totalK += toKopecks(tx.amount);
   });
   const groupedCategories = Array.from(groupMap.values())
-    .filter((g) => g.total > 0)
-    .sort((a, b) => b.total - a.total);
-  const txFixed = groupedCategories.filter((g) => g.group.fixed).reduce((s, g) => s + g.total, 0);
-  const txVariable = groupedCategories
+    .filter((g) => g.totalK > 0)
+    .map((g) => ({ group: g.group, total: fromKopecks(g.totalK), totalK: g.totalK }))
+    .sort((a, b) => b.totalK - a.totalK);
+  const txFixedK = groupedCategories.filter((g) => g.group.fixed).reduce((s, g) => s + g.totalK, 0);
+  const txVariableK = groupedCategories
     .filter((g) => !g.group.fixed)
-    .reduce((s, g) => s + g.total, 0);
-  const totalExp = txFixed + txVariable;
+    .reduce((s, g) => s + g.totalK, 0);
+  const txFixed = fromKopecks(txFixedK);
+  const txVariable = fromKopecks(txVariableK);
+  const totalExp = fromKopecks(txFixedK + txVariableK);
   const periodAllIncome = timePeriod === 'month' ? allIncome : 0;
-  const profit = periodAllIncome - totalExp;
+  const profit = fromKopecks(
+    (timePeriod === 'month' ? tripRevenueK + manualIncomeK : 0) - (txFixedK + txVariableK),
+  );
   const margin = periodAllIncome > 0 ? Math.round((profit / periodAllIncome) * 100) : 0;
 
   // Apply chip + group filters to get timeline

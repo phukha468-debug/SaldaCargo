@@ -21,6 +21,7 @@ export function ManualPayModal({
   const [cashSplit, setCashSplit] = useState('');
   const [bankSplit, setBankSplit] = useState('');
   const [note, setNote] = useState('');
+  const [isTransit, setIsTransit] = useState(false);
   const [error, setError] = useState('');
 
   const numAmount = parseFloat(amount.replace(',', '.')) || 0;
@@ -73,6 +74,7 @@ export function ManualPayModal({
           from_wallet_id: walletMode === 'single' ? walletId : undefined,
           wallet_splits: splitsPayload,
           note: note.trim() || undefined,
+          is_transit: isTransit || undefined,
         }),
       }).then(async (r) => {
         const d = await r.json();
@@ -245,13 +247,37 @@ export function ManualPayModal({
             )}
           </div>
 
+          <label
+            className={cn(
+              'flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs cursor-pointer transition-colors select-none',
+              isTransit
+                ? 'border-amber-300 bg-amber-50 text-amber-900'
+                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100/80',
+            )}
+          >
+            <span className="flex items-center gap-2 font-bold">
+              <input
+                type="checkbox"
+                checked={isTransit}
+                onChange={(e) => setIsTransit(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 accent-amber-600"
+              />
+              Транзит (не в расходы)
+            </span>
+            {isTransit && (
+              <span className="text-[10px] font-black uppercase tracking-wide text-amber-700">
+                [транзит]
+              </span>
+            )}
+          </label>
+
           <div>
             <label className="text-xs font-medium text-slate-500 block mb-1">Комментарий</label>
             <input
               type="text"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="Необязательно"
+              placeholder={isTransit ? 'Например: выплата водителю по счёту' : 'Необязательно'}
               className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-emerald-400"
             />
           </div>

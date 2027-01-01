@@ -6,6 +6,7 @@ import {
   DEFAULT_ORGANIZATION_SETTINGS,
   MODULE_META,
   SALDA_MODULES,
+  type OrganizationExpenseKeywordRules,
   type OrganizationTelematicsSettings,
   type SaldaModule,
 } from '@saldacargo/shared';
@@ -17,6 +18,7 @@ import {
   type IntegrationStatusItem,
 } from './IntegrationConfigModal';
 import { TelematicsAutopilotTab } from './TelematicsAutopilotTab';
+import { ExpenseKeywordRulesCard } from './ExpenseKeywordRulesCard';
 
 interface SettingsResponse {
   organization: {
@@ -34,6 +36,8 @@ interface SettingsResponse {
       finance?: {
         cube_fuel_price_per_liter?: number;
         diesel_fuel_price_per_liter?: number;
+        closed_through_date?: string;
+        expense_keyword_rules?: Partial<OrganizationExpenseKeywordRules>;
       };
       telematics?: OrganizationTelematicsSettings;
     };
@@ -55,6 +59,7 @@ export default function OrganizationSettingsPage() {
   const [timezone, setTimezone] = useState('Asia/Yekaterinburg');
   const [cubeFuelPrice, setCubeFuelPrice] = useState('60');
   const [dieselFuelPrice, setDieselFuelPrice] = useState('82');
+  const [closedThroughDate, setClosedThroughDate] = useState('');
   const [selectedModules, setSelectedModules] = useState<SaldaModule[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -89,6 +94,7 @@ export default function OrganizationSettingsPage() {
     setTimezone(org.settings?.branding?.timezone ?? 'Asia/Yekaterinburg');
     setCubeFuelPrice(String(org.settings?.finance?.cube_fuel_price_per_liter ?? 60));
     setDieselFuelPrice(String(org.settings?.finance?.diesel_fuel_price_per_liter ?? 82));
+    setClosedThroughDate(org.settings?.finance?.closed_through_date ?? '');
     setSelectedModules(org.enabled_modules ?? []);
   }, [data]);
 
@@ -117,6 +123,7 @@ export default function OrganizationSettingsPage() {
             finance: {
               cube_fuel_price_per_liter: Number(cubeFuelPrice) || 60,
               diesel_fuel_price_per_liter: Number(dieselFuelPrice) || 82,
+              closed_through_date: closedThroughDate || null,
             },
           },
         }),
@@ -329,6 +336,25 @@ export default function OrganizationSettingsPage() {
                   />
                 </div>
               </div>
+              <div className="sm:col-span-2 lg:col-span-5 flex items-center gap-3 pt-1 border-t border-slate-100">
+                <label
+                  htmlFor="closed-through-date"
+                  className="text-[11px] font-bold text-slate-600 shrink-0"
+                >
+                  🔒 Закрытый период до
+                </label>
+                <input
+                  id="closed-through-date"
+                  type="date"
+                  disabled={!canEdit}
+                  value={closedThroughDate}
+                  onChange={(e) => setClosedThroughDate(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs disabled:bg-slate-50"
+                />
+                <span className="text-[11px] text-slate-400 truncate">
+                  Операции по эту дату включительно защищены от случайных правок задним числом
+                </span>
+              </div>
             </div>
           </form>
 
@@ -420,6 +446,18 @@ export default function OrganizationSettingsPage() {
               </div>
             )}
           </div>
+
+          {/* Компактные правила разнесения расходов */}
+          <ExpenseKeywordRulesCard
+            initialRules={data?.organization?.settings?.finance?.expense_keyword_rules}
+            canEdit={canEdit}
+            onSaved={() => {
+              refetch();
+              queryClient.invalidateQueries({ queryKey: ['organization-settings'] });
+              queryClient.invalidateQueries({ queryKey: ['finance-month'] });
+            }}
+            onToast={showToast}
+          />
         </div>
       )}
 

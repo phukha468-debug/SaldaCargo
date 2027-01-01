@@ -1,4 +1,8 @@
-import { CUBE_FUEL_PRICE_PER_LITER, type OrganizationSettings } from '@saldacargo/shared';
+import {
+  CUBE_FUEL_PRICE_PER_LITER,
+  matchesAnyOrgPattern,
+  type OrganizationSettings,
+} from '@saldacargo/shared';
 import { resolveOrganizationFinanceIds, type OrganizationFinanceIds } from '../organization';
 
 export type BusinessExpenseGroupCode =
@@ -63,6 +67,34 @@ const OFFICE_ROLE_KEYWORDS =
   /директор|диспетчер|администратор|админ\b|бухгалтер|логист|управляющ|руководител|офис-менеджер|оклад\s+офис/i;
 
 const BALANCE_ADJUSTMENT_RE = /корректировка остатка|корректировка баланса/i;
+
+/**
+ * Транзитная (агентская / pass-through) операция — например, когда деньги прошли
+ * через расчётный счёт компании и полностью выплачены исполнителю без прибыли компании.
+ * Участвует в сверке реального остатка счёта, но НЕ искажает доходы и расходы компании.
+ */
+export function isPassThroughTransaction(
+  tx: Pick<ClassifiableTransaction, 'category' | 'description'>,
+): boolean {
+  const cat = unwrapJoined(tx.category);
+  const code = (cat?.code ?? '').toUpperCase();
+  if (code === 'PASS_THROUGH' || code === 'TRANSIT') return true;
+  return /\[транзит\]|\[pass_through\]/i.test(tx.description ?? '');
+}
+
+/**
+ * Проверяет, попадает ли дата операции (ISO или YYYY-MM-DD) в закрытый бухгалтерский период.
+ */
+export function isDateInLockedPeriod(
+  txDateIso: string | null | undefined,
+  orgSettings?: OrganizationSettings,
+): boolean {
+  const closedThrough = orgSettings?.finance?.closed_through_date;
+  if (!closedThrough || !txDateIso) return false;
+  const txYmd = txDateIso.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(txYmd)) return false;
+  return txYmd <= closedThrough;
+}
 
 /**
  * Является ли кошелёк предоплаченным топливным пулом (Кубик ДТ или Топливная карта ТК).
@@ -165,6 +197,7 @@ export function isCompanyCashExpense(
   if (tx.lifecycle_status && tx.lifecycle_status !== 'approved') return false;
   if (tx.settlement_status && tx.settlement_status !== 'completed') return false;
   if (isBalanceAdjustmentTx(tx.description)) return false;
+  if (isPassThroughTransaction(tx)) return false;
   if (isPoolInternalWriteoff(tx, ids)) return false;
   if (isInternalMoneyTransfer(tx, ids)) return false;
 
@@ -225,6 +258,7 @@ export function classifyBusinessExpenseGroup(
   orgSettings?: OrganizationSettings,
 ): BusinessExpenseGroupCode {
   const ids = resolveOrganizationFinanceIds(orgSettings);
+  const kwRules = orgSettings?.finance?.expense_keyword_rules;
   const cat = unwrapJoined(tx.category);
   const relUser = unwrapJoined(tx.related_user);
   const catCode = (cat?.code ?? '').toUpperCase();
@@ -236,7 +270,8 @@ export function classifyBusinessExpenseGroup(
     isPoolTopUpTransaction(tx, ids) ||
     tx.category_id === ids.fuelCat ||
     catCode.startsWith('FUEL') ||
-    /гсм|топлив|дизел|бензин|азс|кубик|опти-?24|лукойл|газпромнефт|татнефт|дерябин/i.test(combined)
+    /гсм|топлив|дизел|бензин|азс|кубик|опти-?24|лукойл|газпромнефт|татнефт/i.test(combined) ||
+    matchesAnyOrgPattern(combined, kwRules?.fuel ?? [])
   ) {
     return 'fuel';
   }
@@ -245,18 +280,24 @@ export function classifyBusinessExpenseGroup(
     catCode === 'COMMISSION' ||
     /комисси|плата за обслуживание|плата за пополнение|пополнение по операции сбп|плата за перевод|за входящий перевод|тариф банк|обслуживан.*счет|оповещени.*операц|смс-информирован|эквайринг/i.test(
       combined,
-    )
+    ) ||
+    matchesAnyOrgPattern(combined, kwRules?.bank_commission ?? [])
   ) {
     return 'bank_commission';
   }
 
-  if (catCode === 'LOAN_REPAYMENT' || /кредит|лизинг|займ|заём/i.test(combined)) {
+  if (
+    catCode === 'LOAN_REPAYMENT' ||
+    /кредит|лизинг|займ|заём/i.test(combined) ||
+    matchesAnyOrgPattern(combined, kwRules?.loans_leasing ?? [])
+  ) {
     return 'loans_leasing';
   }
 
   if (
     catCode === 'ADVERTISING' ||
-    /реклам|маркетинг|авито|яндекс\.?директ|продвижен|таргет|сайт|подписк.*ати\b/i.test(combined)
+    /реклам|маркетинг|авито|яндекс\.?директ|продвижен|таргет|сайт|подписк.*ати\b/i.test(combined) ||
+    matchesAnyOrgPattern(combined, kwRules?.advertising ?? [])
   ) {
     return 'advertising';
   }
@@ -266,7 +307,8 @@ export function classifyBusinessExpenseGroup(
     catCode === 'INSURANCE' ||
     /налог|енс\b|усн\b|патент|взнос|фнс|фссп|пристав|исполнит|взп\b|осаго|каско|страхов/i.test(
       combined,
-    )
+    ) ||
+    matchesAnyOrgPattern(combined, kwRules?.tax ?? [])
   ) {
     return 'tax';
   }
@@ -279,6 +321,9 @@ export function classifyBusinessExpenseGroup(
     ) ||
     (Boolean(tx.related_user_id) && /аванс/i.test(combined));
 
+  const isOfficePayrollByRule = matchesAnyOrgPattern(combined, kwRules?.payroll_office ?? []);
+  const isLinearPayrollByRule = matchesAnyOrgPattern(combined, kwRules?.payroll_linear ?? []);
+
   const isAnyPayroll =
     catCode === 'PAYROLL_OFFICE' ||
     catCode.startsWith('PAYROLL_') ||
@@ -286,11 +331,20 @@ export function classifyBusinessExpenseGroup(
     tx.category_id === ids.payrollDriverCat ||
     tx.category_id === ids.payrollLoaderCat ||
     isStaffAdvanceByText ||
+    isOfficePayrollByRule ||
+    isLinearPayrollByRule ||
     /зарплат|фот\b|зп\b|оклад|выплата\s+сотрудник|преми/i.test(combined);
 
   if (isAnyPayroll) {
-    if (catCode === 'PAYROLL_OFFICE' || OFFICE_ROLE_KEYWORDS.test(combined)) {
+    if (
+      catCode === 'PAYROLL_OFFICE' ||
+      isOfficePayrollByRule ||
+      OFFICE_ROLE_KEYWORDS.test(combined)
+    ) {
       return 'payroll_office';
+    }
+    if (isLinearPayrollByRule) {
+      return 'payroll_linear';
     }
     const roles = relUser?.roles ?? [];
     if (roles.length > 0) {
@@ -307,7 +361,8 @@ export function classifyBusinessExpenseGroup(
     catCode === 'OFFICE_COMMS' ||
     /аренд|офис|база|связь|интернет|телефон|wialon|виалон|глонасс|1с\b|эдо|контур|сбис/i.test(
       combined,
-    )
+    ) ||
+    matchesAnyOrgPattern(combined, kwRules?.rent_office ?? [])
   ) {
     return 'rent_office';
   }
@@ -316,9 +371,10 @@ export function classifyBusinessExpenseGroup(
     catCode === 'REPAIR_PARTS' ||
     catCode === 'REPAIR_EXTERNAL' ||
     Boolean(tx.service_order_id) ||
-    /запчаст|ремонт|шиномонтаж|автосервис|детал|фильтр|масл|кпп|двигател|колодк|резин|шин[ыа]|ромашин|новиков/i.test(
+    /запчаст|ремонт|шиномонтаж|автосервис|детал|фильтр|масл|кпп|двигател|колодк|резин|шин[ыа]/i.test(
       combined,
-    )
+    ) ||
+    matchesAnyOrgPattern(combined, kwRules?.parts_repair ?? [])
   ) {
     return 'parts_repair';
   }

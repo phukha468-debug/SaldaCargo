@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import {
   DEFAULT_ORGANIZATION_ID,
+  OrganizationExpenseKeywordRulesSchema,
   OrganizationSettingsSchema,
   OrganizationTelematicsSettingsSchema,
   SALDA_MODULES,
@@ -66,6 +67,13 @@ const patchSettingsSchema = z.object({
         .object({
           cube_fuel_price_per_liter: z.number().positive().optional(),
           diesel_fuel_price_per_liter: z.number().positive().optional(),
+          closed_through_date: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .optional()
+            .or(z.literal(''))
+            .nullable(),
+          expense_keyword_rules: OrganizationExpenseKeywordRulesSchema.optional(),
         })
         .optional(),
       fleet_rules: z
@@ -178,6 +186,16 @@ export const PATCH = createWebApiHandler(
       finance: {
         ...current.finance,
         ...(body.settings?.finance ?? {}),
+        closed_through_date:
+          body.settings?.finance?.closed_through_date !== undefined
+            ? body.settings.finance.closed_through_date || undefined
+            : current.finance.closed_through_date,
+        expense_keyword_rules: body.settings?.finance?.expense_keyword_rules
+          ? {
+              ...current.finance.expense_keyword_rules,
+              ...body.settings.finance.expense_keyword_rules,
+            }
+          : current.finance.expense_keyword_rules,
       },
       fleet_rules: {
         ...current.fleet_rules,

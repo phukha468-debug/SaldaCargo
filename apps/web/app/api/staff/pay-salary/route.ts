@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createWebApiHandler } from '@/lib/api';
-import { invalidateWalletsCache } from '@saldacargo/domain-service';
+import { getWalletsSummary, invalidateWalletsCache } from '@saldacargo/domain-service';
 import { NextResponse } from 'next/server';
 
 const PAYROLL_CATEGORIES: Record<string, string> = {
@@ -34,6 +34,7 @@ const paySalarySchema = z.object({
     )
     .optional(),
   note: z.string().max(500).optional(),
+  is_transit: z.boolean().optional(),
 });
 
 /**
@@ -84,6 +85,67 @@ export const POST = createWebApiHandler(
       );
     }
 
+    // Проверка достаточности средств в выбранных кошельках (не уводим кассу/Р/С в минус).
+    const walletsSummary = await getWalletsSummary(supabase, {
+      forceRefresh: true,
+      organizationId: auth.organizationId,
+      orgSettings: auth.orgSettings,
+    });
+    const byWalletId = new Map<string, { name: string; balanceK: number }>([
+      [
+        walletsSummary.bank.id,
+        {
+          name: walletsSummary.bank.name,
+          balanceK: Math.round((parseFloat(walletsSummary.bank.balance) || 0) * 100),
+        },
+      ],
+      [
+        walletsSummary.cash.id,
+        {
+          name: walletsSummary.cash.name,
+          balanceK: Math.round((parseFloat(walletsSummary.cash.balance) || 0) * 100),
+        },
+      ],
+      [
+        walletsSummary.garage.id,
+        {
+          name: walletsSummary.garage.name,
+          balanceK: Math.round((parseFloat(walletsSummary.garage.balance) || 0) * 100),
+        },
+      ],
+      [
+        walletsSummary.fuel_card.id,
+        {
+          name: walletsSummary.fuel_card.name,
+          balanceK: Math.round((parseFloat(walletsSummary.fuel_card.balance) || 0) * 100),
+        },
+      ],
+    ]);
+    for (const s of splits) {
+      const w = byWalletId.get(s.wallet_id);
+      const neededK = Math.round(s.amount * 100);
+      if (w && w.balanceK < neededK) {
+        const availRub = (w.balanceK / 100).toLocaleString('ru-RU', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
+        const needRub = s.amount.toLocaleString('ru-RU', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
+        return NextResponse.json(
+          {
+            error: `Списание невозможно: в кошельке «${w.name}» недостаточно средств (доступно ${availRub} ₽, нужно ${needRub} ₽).`,
+            code: 'INSUFFICIENT_FUNDS',
+            wallet_id: s.wallet_id,
+            available: (w.balanceK / 100).toFixed(2),
+            requested: s.amount.toFixed(2),
+          },
+          { status: 400 },
+        );
+      }
+    }
+
     const { data: user } = await (supabase.from('users') as any)
       .select('name, roles')
       .eq('id', body.user_id)
@@ -119,9 +181,12 @@ export const POST = createWebApiHandler(
     const operationalRole = (user.roles as string[]).find((r) => r in PAYROLL_CATEGORIES);
     const categoryId = operationalRole ? PAYROLL_CATEGORIES[operationalRole] : OTHER_EXPENSE;
 
-    const baseDescription =
+    const rawDescription =
       body.note?.trim() ||
       `ЗП: ${user.name} — ${new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })}`;
+    const hasTransitTag = /\[транзит\]|\[pass_through\]/i.test(rawDescription);
+    const baseDescription =
+      body.is_transit && !hasTransitTag ? `[транзит] ${rawDescription}` : rawDescription;
 
     const WALLET_LABELS: Record<string, string> = {
       '10000000-0000-0000-0000-000000000001': 'Р/С',
